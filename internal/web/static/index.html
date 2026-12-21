@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · diff & sync</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--text:#e6e8ee;--mute:#8a92a6;--acc:#4f8cff;--add:#3fb950;--mod:#d29922;--del:#f85149}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;align-items:center;gap:10px;padding:14px 24px;border-bottom:1px solid var(--line)}
+header b{font-size:16px}header span{color:var(--mute)}
+main{max-width:1100px;margin:0 auto;padding:20px 24px 60px}
+.conns{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:end}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:block;color:var(--mute);font-size:12px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
+input[type=text],input[type=password],select{width:100%;background:#0c0e12;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:9px 10px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+input:focus,select:focus{outline:none;border-color:var(--acc)}
+button{background:#232838;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px 14px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}button:disabled{opacity:.5;cursor:wait}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.danger{background:var(--del);border-color:var(--del);color:#fff;font-weight:600}
+#swap{height:38px;font-size:16px}
+.opts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
+.checks{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:12px;color:var(--mute)}
+.checks label{display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;margin:0;color:var(--text)}
+.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{flex:1;border:0;border-radius:0;background:#0c0e12;padding:8px}.seg button.on{background:var(--acc);color:#fff}
+.actions{display:flex;gap:10px;margin-top:16px;align-items:center}
+#status{color:var(--mute);font-size:13px}
+.err{background:#2a1416;border:1px solid #5c2328;color:#ffb3ad;padding:10px 12px;border-radius:8px;margin-top:16px;white-space:pre-wrap;font:12px ui-monospace,monospace}
+h2{font-size:15px;margin:26px 0 10px;display:flex;gap:10px;align-items:center}
+h2 small{color:var(--mute);font-weight:400}
+.list .row{display:grid;grid-template-columns:22px 92px 1fr;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.list .row:hover{background:#1c2029}
+.sym{font-weight:700;text-align:center}.add{color:var(--add)}.modify{color:var(--mod)}.remove{color:var(--del)}
+.obj{color:var(--mute)}.det{color:var(--mute);font-size:12px}
+pre{margin:0;padding:10px 12px 12px 40px;background:#0c0e12;border-bottom:1px solid var(--line);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:#c9d1d9}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:12px}
+td.n{font-variant-numeric:tabular-nums;text-align:right}th.n{text-align:right}
+.empty{color:var(--mute);padding:10px}
+.pill{font-size:11px;padding:2px 8px;border-radius:99px;background:#232838;color:var(--mute)}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:460px}
+dialog::backdrop{background:#0009}
+@media(max-width:800px){.conns{grid-template-columns:1fr}.opts{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><span>PostgreSQL diff &amp; sync</span></header>
+<main>
+  <div class="conns">
+    <div class="card"><label>A · source (from)</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
+    <button id="swap" title="Swap">⇄</button>
+    <div class="card"><label>B · target (to)</label><input type="password" id="to" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
+  </div>
+
+  <div class="opts">
+    <div><label>Direction</label><div class="seg" id="mode"><button data-v="one-way" class="on">A → B</button><button data-v="two-way">A ⇄ B</button></div></div>
+    <div><label>Conflict (two-way)</label>
+      <select id="conflict"><option value="from">A wins</option><option value="to">B wins</option><option value="skip">Skip</option><option value="newer">Newer by column</option></select>
+      <input type="text" id="newer" placeholder="updated_at" style="margin-top:6px;display:none"></div>
+    <div><label>Include tables</label><input type="text" id="include" placeholder="public.*, orders"></div>
+    <div><label>Exclude tables</label><input type="text" id="exclude" placeholder="audit_*"></div>
+  </div>
+  <div class="checks">
+    <label><input type="checkbox" id="schema" checked> Schema</label>
+    <label><input type="checkbox" id="data" checked> Data</label>
+    <label class="ow"><input type="checkbox" id="drop"> Drop objects missing in A</label>
+    <label class="ow"><input type="checkbox" id="delete"> Delete rows missing in A</label>
+    <label><input type="checkbox" id="trig"> Fire triggers while writing rows</label>
+    <label><input type="checkbox" id="show"> Show connection strings</label>
+  </div>
+  <div class="actions">
+    <button class="primary" id="compare">Compare</button>
+    <button class="danger" id="sync" disabled>Sync…</button>
+    <span id="status"></span>
+  </div>
+  <div id="out"></div>
+</main>
+
+<dialog id="confirm">
+  <h3 style="margin-top:0">Apply changes?</h3>
+  <p id="confirmText" style="color:var(--mute)"></p>
+  <div class="actions" style="justify-content:flex-end"><button id="no">Cancel</button><button class="danger" id="yes">Apply</button></div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let mode = 'one-way', last = null;
+
+const store = ['from','to','include','exclude'];
+store.forEach(k => { const v = sessionStorage.getItem('pgtool.'+k); if (v) $(k).value = v; });
+
+$('mode').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  mode = b.dataset.v;
+  [...$('mode').children].forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.ow').forEach(x => x.style.display = mode === 'one-way' ? '' : 'none');
+  $('sync').disabled = true;
+});
+$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; $('sync').disabled = true; });
+$('show').addEventListener('change', e => { $('from').type = $('to').type = e.target.checked ? 'text' : 'password'; });
+$('conflict').addEventListener('change', e => { $('newer').style.display = e.target.value === 'newer' ? '' : 'none'; });
+
+function options(apply) {
+  store.forEach(k => sessionStorage.setItem('pgtool.'+k, $(k).value));
+  const list = s => s.split(',').map(x => x.trim()).filter(Boolean);
+  return { from: $('from').value.trim(), to: $('to').value.trim(), mode,
+    conflict: $('conflict').value === 'newer' ? 'newer:' + ($('newer').value.trim() || 'updated_at') : $('conflict').value,
+    schema: $('schema').checked, data: $('data').checked,
+    drop: mode === 'one-way' && $('drop').checked, delete: mode === 'one-way' && $('delete').checked,
+    fire_triggers: $('trig').checked, include: list($('include').value), exclude: list($('exclude').value), apply };
+}
+
+async function run(apply) {
+  $('compare').disabled = $('sync').disabled = true;
+  $('status').textContent = apply ? 'Syncing…' : 'Comparing…';
+  const t0 = performance.now();
+  try {
+    const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options(apply)) });
+    const j = await r.json();
+    render(j.report, j.error);
+    last = j.report;
+    $('status').textContent = j.error ? '' : `${apply ? 'Synced' : 'Compared'} in ${((performance.now()-t0)/1000).toFixed(2)}s`;
+    $('sync').disabled = !!j.error || !j.report || apply || !hasDiff(j.report);
+  } catch (e) { render(null, String(e)); $('status').textContent = ''; }
+  $('compare').disabled = false;
+}
+
+function hasDiff(r) {
+  return (r.schema_to_target||[]).length + (r.schema_to_source||[]).length > 0 ||
+    (r.data||[]).some(t => t.only_from + t.only_to + t.changed > 0);
+}
+
+function changes(title, list, into) {
+  const h = el('h2', null, title); h.append(el('small', null, `${(list||[]).length} change(s)`));
+  into.append(h);
+  const box = el('div', 'card list'); box.style.padding = '0';
+  if (!list || !list.length) box.append(el('div', 'empty', 'No changes'));
+  (list||[]).forEach(c => {
+    const row = el('div', 'row');
+    row.append(el('span', 'sym ' + c.category, c.category === 'add' ? '+' : c.category === 'remove' ? '−' : '~'), el('span', 'obj', c.object));
+    const n = el('span', null, c.name); if (c.detail) { n.append(' '); n.append(el('span', 'det', c.detail)); }
+    row.append(n);
+    const pre = el('pre', null, (c.sql||[]).join('\n')); pre.hidden = true;
+    row.addEventListener('click', () => pre.hidden = !pre.hidden);
+    box.append(row, pre);
+  });
+  into.append(box);
+}
+
+function render(r, err) {
+  const out = $('out'); out.replaceChildren();
+  if (err) out.append(el('div', 'err', err));
+  if (!r) return;
+  const arrow = r.mode === 'two-way' ? ' ⇄ ' : ' → ';
+  const head = el('h2', null, (r.applied ? 'Applied ' : 'Plan ') + r.from + arrow + r.to);
+  head.append(el('span', 'pill', r.duration || ''));
+  out.append(head);
+  changes('Schema → B (target)', r.schema_to_target, out);
+  if (r.mode === 'two-way') changes('Schema → A (source)', r.schema_to_source, out);
+  if ((r.schema_skipped||[]).length) changes('Not applied (enable drop, or pick a conflict winner)', r.schema_skipped, out);
+  if (r.data) {
+    const h = el('h2', null, 'Data'); out.append(h);
+    const box = el('div', 'card'); box.style.padding = '0';
+    const t = el('table'); const hr = el('tr');
+    const cols = ['Table', 'Only in A', 'Only in B', 'Changed'];
+    if (r.applied) cols.push('B +ins', 'B ~upd', 'B −del', 'A +ins', 'A ~upd', 'Skipped');
+    cols.forEach((c, i) => hr.append(el('th', i ? 'n' : null, c)));
+    t.append(hr);
+    let same = 0;
+    r.data.forEach(d => {
+      if (!d.skipped && d.only_from + d.only_to + d.changed === 0 && !r.applied) { same++; return; }
+      const tr = el('tr'); tr.append(el('td', null, d.table));
+      if (d.skipped) { const td = el('td', 'det', 'skipped: ' + d.skipped); td.colSpan = cols.length - 1; tr.append(td); }
+      else {
+        [[d.only_from,'add'],[d.only_to,'remove'],[d.changed,'modify']].forEach(([v, c]) => tr.append(el('td', 'n ' + (v ? c : 'det'), v)));
+        if (r.applied) [d.inserted_to, d.updated_to, d.deleted_to, d.inserted_from, d.updated_from, d.conflicts_skipped].forEach(v => tr.append(el('td', 'n', v || 0)));
+      }
+      t.append(tr);
+    });
+    box.append(t);
+    if (same) box.append(el('div', 'empty', `${same} table(s) identical`));
+    if (r.data_note) box.append(el('div', 'empty', 'Note: ' + r.data_note));
+    out.append(box);
+  }
+}
+
+$('compare').addEventListener('click', () => run(false));
+$('sync').addEventListener('click', () => {
+  const dir = mode === 'two-way' ? 'both databases' : 'database B (target)';
+  $('confirmText').textContent = `This writes to ${dir}. Schema changes are committed first, then data in one transaction per database.`;
+  $('confirm').showModal();
+});
+$('no').addEventListener('click', () => $('confirm').close());
+$('yes').addEventListener('click', () => { $('confirm').close(); run(true); });
+</script>
+</body>
+</html>
