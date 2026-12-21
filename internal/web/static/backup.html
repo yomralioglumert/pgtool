@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · backups</title>
+<link rel="stylesheet" href="style.css">
+<style>
+h2 .sp{flex:1}
+.job{margin-bottom:12px}
+.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.top b{font-size:15px}.top .sp{flex:1}
+.meta{color:var(--mute);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.op{margin-top:10px;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
+.op.ok{color:var(--add)}.op.bad{color:var(--del)}
+.files{margin-top:12px;border-top:1px solid var(--line)}
+.files td:last-child{text-align:right}
+button.sm{padding:5px 10px;font-size:13px}
+dialog{width:min(520px,calc(100vw - 32px));max-width:none}
+dialog h3{margin:0 0 14px}
+.f{margin-bottom:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.hint{color:var(--mute);font-size:12px;margin-top:5px}
+.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);margin-bottom:10px}
+.check input{margin-top:3px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html" class="on">Backups</a></nav></header>
+<main>
+  <div id="err" class="err" role="alert" hidden></div>
+  <h2 style="margin-top:4px">Backup jobs<span class="sp"></span><button class="primary sm" id="addJob">Add job</button></h2>
+  <div id="jobs"></div>
+  <h2>Storages<span class="sp"></span><button class="sm" id="addStorage">Add storage</button></h2>
+  <div id="storages" class="card" style="padding:0"></div>
+</main>
+
+<dialog id="jobDlg"><form method="dialog">
+  <h3>Backup job</h3>
+  <div class="f"><label for="jName">Name</label><input type="text" id="jName" placeholder="production" autocomplete="off"></div>
+  <div class="f"><label for="jUrl">Connection string</label><input type="password" id="jUrl" autocomplete="off"><div class="hint" id="jUrlHint"></div></div>
+  <div class="two f">
+    <div><label for="jStorage">Storage</label><select id="jStorage"></select></div>
+    <div><label for="jSched">Schedule</label><select id="jSched">
+      <option value="">Manual only</option><option value="0 * * * *">Every hour</option><option value="0 */6 * * *">Every 6 hours</option>
+      <option value="0 3 * * *">Every day, 03:00</option><option value="0 3 * * 0">Every Sunday, 03:00</option><option value="custom">Custom cron…</option></select>
+      <input type="text" id="jCron" placeholder="30 2 * * 1-5" aria-label="Cron expression" style="margin-top:6px"></div>
+  </div>
+  <div class="two f">
+    <div><label for="jLast">Keep newest</label><input type="text" inputmode="numeric" id="jLast" placeholder="7"></div>
+    <div><label for="jDays">Keep days</label><input type="text" inputmode="numeric" id="jDays" placeholder="30"></div>
+  </div>
+  <div class="hint f">Empty means no limit. With both set, a backup is removed only when it is past both.</div>
+  <label class="check"><input type="checkbox" id="jEnc"> Encrypt backups</label>
+  <div class="f" id="jPassBox"><label for="jPass">Passphrase</label><input type="password" id="jPass" autocomplete="new-password"><div class="hint" id="jPassHint"></div></div>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save job</button></div>
+</form></dialog>
+
+<dialog id="stDlg"><form method="dialog">
+  <h3>Storage</h3>
+  <div class="f"><label for="sName">Name</label><input type="text" id="sName" placeholder="r2" autocomplete="off"></div>
+  <div class="f"><label for="sType">Type</label><select id="sType"><option value="local">Local folder</option><option value="s3">S3, R2 or compatible</option></select></div>
+  <div class="f local"><label for="sPath">Folder</label><input type="text" id="sPath" placeholder="~/Backups/postgres"></div>
+  <div class="s3">
+    <div class="f"><label for="sEndpoint">Endpoint</label><input type="text" id="sEndpoint" placeholder="https://ACCOUNT.r2.cloudflarestorage.com"><div class="hint">Leave empty for AWS S3.</div></div>
+    <div class="two f"><div><label for="sBucket">Bucket</label><input type="text" id="sBucket"></div><div><label for="sRegion">Region</label><input type="text" id="sRegion" placeholder="us-east-1, or auto"></div></div>
+    <div class="f"><label for="sPrefix">Folder in bucket</label><input type="text" id="sPrefix" placeholder="optional"></div>
+    <div class="two f"><div><label for="sAccess">Access key</label><input type="password" id="sAccess" autocomplete="off"></div><div><label for="sSecret">Secret key</label><input type="password" id="sSecret" autocomplete="new-password"></div></div>
+    <div class="hint f" id="sKeepHint">Leave the keys empty to keep the saved ones.</div>
+  </div>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save storage</button></div>
+</form></dialog>
+
+<dialog id="rsDlg"><form method="dialog">
+  <h3>Restore backup</h3>
+  <p class="hint" id="rFile" style="font-size:13px;overflow-wrap:anywhere"></p>
+  <label class="check"><input type="radio" name="rMode" value="new" checked> Into a new database. Nothing existing is touched.</label>
+  <div class="f" id="rNewBox"><label for="rNew">New database name</label><input type="text" id="rNew" autocomplete="off"></div>
+  <label class="check"><input type="radio" name="rMode" value="over"> Overwrite the existing database. If it fails, everything is rolled back.</label>
+  <div class="f" id="rOverBox"><label for="rConfirm">Type the job name to confirm</label><input type="text" id="rConfirm" autocomplete="off"></div>
+  <div class="f"><label for="rTo">Other server</label><input type="password" id="rTo" autocomplete="off" placeholder="postgres://user:pass@host:5432/db"><div class="hint">Leave empty to use the job's own server.</div></div>
+  <label class="check"><input type="checkbox" id="rOwner"> Skip owners and grants, for servers without the same roles</label>
+  <div class="f" id="rPassBox"><label for="rPass">Passphrase</label><input type="password" id="rPass" autocomplete="off"><div class="hint">Only needed if the job's passphrase changed since this backup.</div></div>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary" id="rGo">Restore</button></div>
+</form></dialog>
+
+<dialog id="delDlg"><form method="dialog">
+  <h3 id="dTitle"></h3><p class="hint" id="dText" style="font-size:13px"></p>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
+</form></dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const btn = (text, cls, fn) => { const b = el('button', 'sm ' + (cls || ''), text); b.addEventListener('click', fn); return b; };
+const size = n => { let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + ['B','KB','MB','GB','TB'][i]; };
+const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+let state = { jobs: [], storages: [] };
+const files = {};       // job name -> list, or {error}
+const open = new Set(); // jobs with their file list shown
+let timer;
+
+async function api(path, body) {
+  const r = await fetch('/api/backup/' + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const text = await r.text();
+  let j; try { j = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function showErr(e) { $('err').hidden = !e; $('err').textContent = e ? e.message : ''; }
+
+async function loadFiles(name) {
+  try { files[name] = await api('files?job=' + encodeURIComponent(name)); } catch (e) { files[name] = { error: e.message }; }
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  const before = state;
+  try { state = await api('state'); showErr(); }
+  catch (e) { showErr(e); timer = setTimeout(refresh, 10000); return; }
+  const running = j => j.op && !j.op.finished;
+  // An operation that just ended may have changed the file list.
+  await Promise.all(state.jobs.filter(j => {
+    const old = before.jobs.find(x => x.name === j.name);
+    return open.has(j.name) && (!files[j.name] || (j.op && j.op.finished) !== (old && old.op && old.op.finished));
+  }).map(j => loadFiles(j.name)));
+  render();
+  timer = setTimeout(refresh, state.jobs.some(running) ? 1000 : 10000);
+}
+const act = (path, body) => api(path, body).then(refresh, showErr);
+
+function render() {
+  const keep = document.activeElement && document.activeElement.dataset.k;
+  $('jobs').replaceChildren(...state.jobs.map(jobCard));
+  if (!state.jobs.length) $('jobs').append(el('div', 'card empty', state.storages.length ? 'No jobs yet. Add one to back up a database.' : 'Add a storage first, then a job that writes to it.'));
+  $('addJob').disabled = !state.storages.length;
+  const box = $('storages'); box.replaceChildren();
+  if (!state.storages.length) box.append(el('div', 'empty', 'No storages yet.'));
+  else {
+    const t = el('table');
+    state.storages.forEach(s => {
+      const tr = el('tr');
+      const where = s.type === 'local' ? s.path : [s.endpoint || 'AWS', s.bucket, s.prefix].filter(Boolean).join(' / ');
+      const td = el('td'); td.style.textAlign = 'right';
+      td.append(btn('Edit', '', () => editStorage(s)), ' ', btn('Remove', '', () => remove('storage', s.name)));
+      tr.append(el('td', null, s.name), el('td', 'det', s.type === 'local' ? 'Local' : 'S3'), el('td', 'det', where), td);
+      t.append(tr);
+    });
+    box.append(t);
+  }
+  document.querySelectorAll('#jobs button').forEach((b, i) => { b.dataset.k = b.dataset.k || 'b' + i; });
+  if (keep) { const b = document.querySelector(`[data-k="${CSS.escape(keep)}"]`); if (b) b.focus(); }
+}
+
+function jobCard(j) {
+  const c = el('div', 'card job'), top = el('div', 'top');
+  const busy = j.op && !j.op.finished;
+  top.append(el('b', null, j.name));
+  if (j.encrypted) top.append(el('span', 'pill', 'encrypted'));
+  top.append(el('span', 'sp'));
+  if (busy) top.append(btn('Cancel', '', () => act('cancel', { name: j.name })));
+  else top.append(btn('Back up now', 'primary', () => act('run', { name: j.name })));
+  top.append(btn(open.has(j.name) ? 'Hide backups' : 'Show backups', '', async () => {
+    if (!open.delete(j.name)) { open.add(j.name); await loadFiles(j.name); }
+    render();
+  }), btn('Edit', '', () => editJob(j)), btn('Remove', '', () => remove('job', j.name)));
+  c.append(top);
+  const keep = [j.keep_last && `newest ${j.keep_last}`, j.keep_days && `${j.keep_days} days`].filter(Boolean).join(' or ');
+  c.append(el('div', 'meta', [`${j.conn} → ${j.storage}`, j.next ? `next ${when(j.next)}` : 'manual only', keep ? `keeps ${keep}` : 'keeps everything'].join('  ·  ')));
+  if (j.op) {
+    const o = j.op;
+    let text, cls = '';
+    if (busy) {
+      const p = o.total ? `${size(o.bytes)} of ${size(o.total)}` : size(o.bytes);
+      text = o.kind === 'backup' ? `Backing up… ${p}` : o.phase === 'downloading' ? `Downloading… ${p}` : 'Restoring…';
+    } else if (o.error) { cls = 'bad'; text = `${o.kind === 'backup' ? 'Backup' : 'Restore'} failed ${when(o.finished)}: ${o.error}`; }
+    else { cls = 'ok'; text = `${o.kind === 'backup' ? 'Backed up' : 'Restored'} ${when(o.finished)}: ${o.message}`; }
+    c.append(el('div', 'op ' + cls, text));
+  }
+  if (open.has(j.name)) {
+    const box = el('div', 'files'), fs = files[j.name];
+    if (!fs) box.append(el('div', 'empty', 'Loading…'));
+    else if (fs.error) box.append(el('div', 'op bad', fs.error));
+    else if (!fs.length) box.append(el('div', 'empty', 'No backups yet.'));
+    else {
+      const t = el('table');
+      fs.forEach(f => {
+        const tr = el('tr'), td = el('td'), b = btn('Restore…', '', () => restore(j, f));
+        b.disabled = !!busy; b.dataset.k = 'r' + f.name; td.append(b);
+        tr.append(el('td', null, when(f.time)), el('td', 'n det', size(f.size)), el('td', 'det', f.encrypted ? 'encrypted' : ''), td);
+        tr.title = f.name;
+        t.append(tr);
+      });
+      box.append(t);
+    }
+    c.append(box);
+  }
+  return c;
+}
+
+// dialog opens a form; the dialog stays open and shows the error when send fails.
+function dialog(id, send) {
+  const d = $(id), form = d.querySelector('form'), err = d.querySelector('.err'), ok = form.querySelector('.actions button:last-child');
+  err.hidden = true; ok.disabled = false;
+  form.onsubmit = async e => {
+    e.preventDefault(); ok.disabled = true; err.hidden = true;
+    try { await send(); d.close(); refresh(); } catch (x) { err.textContent = x.message; err.hidden = false; }
+    ok.disabled = false;
+  };
+  d.querySelector('.cancel').onclick = () => d.close();
+  d.showModal();
+}
+function count(id, what) {
+  const v = $(id).value.trim(); if (!v) return 0;
+  if (!/^\d+$/.test(v)) throw new Error(what + ' must be a whole number');
+  return Number(v);
+}
+
+const jobSync = () => { $('jCron').hidden = $('jSched').value !== 'custom'; $('jPassBox').hidden = !$('jEnc').checked; };
+$('jSched').onchange = $('jEnc').onchange = jobSync;
+function editJob(j) {
+  $('jName').value = j ? j.name : ''; $('jName').readOnly = !!j;
+  $('jUrl').value = ''; $('jUrl').placeholder = j ? j.conn : 'postgres://user:pass@host:5432/db';
+  $('jUrlHint').textContent = j ? 'Leave empty to keep the saved one.' : 'Or a reference to an environment variable, like ${PROD_URL}.';
+  $('jStorage').replaceChildren(...state.storages.map(s => el('option', null, s.name)));
+  if (j) $('jStorage').value = j.storage;
+  const s = j ? j.schedule : '0 3 * * *', known = [...$('jSched').options].some(o => o.value === s && s !== 'custom');
+  $('jSched').value = known ? s : 'custom'; $('jCron').value = known ? '' : s;
+  $('jLast').value = j ? j.keep_last || '' : 7; $('jDays').value = j ? j.keep_days || '' : 30;
+  $('jEnc').checked = !!(j && j.encrypted); $('jPass').value = '';
+  $('jPassHint').textContent = (j && j.encrypted ? 'Leave empty to keep the saved one. ' : '') + 'Store it somewhere safe too. Without it these backups cannot be restored.';
+  jobSync();
+  dialog('jobDlg', () => {
+    const name = $('jName').value.trim();
+    if (!j && state.jobs.some(x => x.name === name)) throw new Error('A job with this name already exists');
+    const schedule = $('jSched').value === 'custom' ? $('jCron').value.trim() : $('jSched').value;
+    if ($('jSched').value === 'custom' && !schedule) throw new Error('Enter a cron expression');
+    return api('job', { name, url: $('jUrl').value.trim(), storage: $('jStorage').value, schedule,
+      keep_last: count('jLast', 'Keep newest'), keep_days: count('jDays', 'Keep days'), encrypt: $('jEnc').checked, passphrase: $('jPass').value });
+  });
+}
+$('addJob').onclick = () => editJob();
+
+const stSync = () => { const s3 = $('sType').value === 's3'; document.querySelector('.local').hidden = s3; document.querySelector('.s3').hidden = !s3; };
+$('sType').onchange = stSync;
+function editStorage(s) {
+  $('sName').value = s ? s.name : ''; $('sName').readOnly = !!s;
+  $('sType').value = s ? s.type : 'local';
+  for (const [id, k] of [['sPath','path'],['sEndpoint','endpoint'],['sBucket','bucket'],['sRegion','region'],['sPrefix','prefix']]) $(id).value = s && s[k] || '';
+  $('sAccess').value = $('sSecret').value = ''; $('sKeepHint').hidden = !s;
+  stSync();
+  dialog('stDlg', () => {
+    const name = $('sName').value.trim(), type = $('sType').value, v = id => $(id).value.trim();
+    if (!s && state.storages.some(x => x.name === name)) throw new Error('A storage with this name already exists');
+    return api('storage', type === 'local' ? { name, type, path: v('sPath') } :
+      { name, type, endpoint: v('sEndpoint'), bucket: v('sBucket'), region: v('sRegion'), prefix: v('sPrefix'), access_key: v('sAccess'), secret_key: v('sSecret') });
+  });
+}
+$('addStorage').onclick = () => editStorage();
+
+const over = () => document.querySelector('[name=rMode]:checked').value === 'over';
+const rsSync = () => { $('rNewBox').hidden = over(); $('rOverBox').hidden = !over(); $('rGo').className = over() ? 'danger' : 'primary'; $('rGo').textContent = over() ? 'Overwrite' : 'Restore'; };
+document.querySelectorAll('[name=rMode]').forEach(r => r.onchange = rsSync);
+function restore(j, f) {
+  $('rFile').textContent = `${f.name} (${size(f.size)})`;
+  document.querySelector('[name=rMode][value=new]').checked = true;
+  $('rNew').value = j.name.toLowerCase().replace(/-/g, '_') + '_' + f.time.slice(0, 10).replace(/-/g, '');
+  $('rConfirm').value = $('rTo').value = $('rPass').value = ''; $('rConfirm').placeholder = j.name;
+  $('rOwner').checked = false; $('rPassBox').hidden = !f.encrypted;
+  rsSync();
+  dialog('rsDlg', () => {
+    const o = over(), db = $('rNew').value.trim();
+    if (o && $('rConfirm').value.trim() !== j.name) throw new Error(`Type ${j.name} to confirm`);
+    if (!o && !db) throw new Error('Enter a name for the new database');
+    return api('restore', { name: j.name, file: f.name, overwrite: o, new_db: o ? '' : db, to: $('rTo').value.trim(), no_owner: $('rOwner').checked, passphrase: $('rPass').value });
+  });
+}
+
+function remove(kind, name) {
+  $('dTitle').textContent = `Remove ${kind} ${name}?`;
+  $('dText').textContent = kind === 'job' ? 'The schedule stops. Backup files stay in the storage.' : 'Only the saved settings are removed. Files in the storage stay.';
+  dialog('delDlg', () => api(kind + '/delete', { name }));
+}
+refresh();
+</script>
+</body>
+</html>

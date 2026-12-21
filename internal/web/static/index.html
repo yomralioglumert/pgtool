@@ -4,50 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pgtool · diff & sync</title>
-<style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--text:#e6e8ee;--mute:#8a92a6;--acc:#4f8cff;--add:#3fb950;--mod:#d29922;--del:#f85149}
-*{box-sizing:border-box}
-body{margin:0;font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--text)}
-header{display:flex;align-items:center;gap:10px;padding:14px 24px;border-bottom:1px solid var(--line)}
-header b{font-size:16px}header span{color:var(--mute)}
-main{max-width:1100px;margin:0 auto;padding:20px 24px 60px}
-.conns{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:end}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
-label{display:block;color:var(--mute);font-size:12px;margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em}
-input[type=text],input[type=password],select{width:100%;background:#0c0e12;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:9px 10px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
-input:focus,select:focus{outline:none;border-color:var(--acc)}
-button{background:#232838;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px 14px;font:inherit;cursor:pointer}
-button:hover{border-color:var(--acc)}button:disabled{opacity:.5;cursor:wait}
-button.primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-button.danger{background:var(--del);border-color:var(--del);color:#fff;font-weight:600}
-#swap{height:38px;font-size:16px}
-.opts{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
-.checks{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:12px;color:var(--mute)}
-.checks label{display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;margin:0;color:var(--text)}
-.seg{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
-.seg button{flex:1;border:0;border-radius:0;background:#0c0e12;padding:8px}.seg button.on{background:var(--acc);color:#fff}
-.actions{display:flex;gap:10px;margin-top:16px;align-items:center}
-#status{color:var(--mute);font-size:13px}
-.err{background:#2a1416;border:1px solid #5c2328;color:#ffb3ad;padding:10px 12px;border-radius:8px;margin-top:16px;white-space:pre-wrap;font:12px ui-monospace,monospace}
-h2{font-size:15px;margin:26px 0 10px;display:flex;gap:10px;align-items:center}
-h2 small{color:var(--mute);font-weight:400}
-.list .row{display:grid;grid-template-columns:22px 92px 1fr;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
-.list .row:hover{background:#1c2029}
-.sym{font-weight:700;text-align:center}.add{color:var(--add)}.modify{color:var(--mod)}.remove{color:var(--del)}
-.obj{color:var(--mute)}.det{color:var(--mute);font-size:12px}
-pre{margin:0;padding:10px 12px 12px 40px;background:#0c0e12;border-bottom:1px solid var(--line);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:#c9d1d9}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:12px}
-td.n{font-variant-numeric:tabular-nums;text-align:right}th.n{text-align:right}
-.empty{color:var(--mute);padding:10px}
-.pill{font-size:11px;padding:2px 8px;border-radius:99px;background:#232838;color:var(--mute)}
-dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:460px}
-dialog::backdrop{background:#0009}
-@media(max-width:800px){.conns{grid-template-columns:1fr}.opts{grid-template-columns:1fr 1fr}}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>pgtool</b><span>PostgreSQL diff &amp; sync</span></header>
+<header><b>pgtool</b><nav><a href="/" class="on">Diff &amp; sync</a><a href="backup.html">Backups</a></nav></header>
 <main>
   <div class="conns">
     <div class="card"><label>A · source (from)</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>

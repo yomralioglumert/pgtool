@@ -1,5 +1,5 @@
 // Command pgtool is a light PostgreSQL toolbox: schema and data diff/sync
-// between two databases, with a CLI and an embedded web UI.
+// between two databases, backup and restore, with a CLI and an embedded web UI.
 package main
 
 import (
@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/yomralioglumert/pgtool/internal/datasync"
 	"github.com/yomralioglumert/pgtool/internal/engine"
@@ -21,12 +23,15 @@ import (
 
 var version = "dev"
 
-const usage = `pgtool - fast PostgreSQL diff & sync
+const usage = `pgtool - fast PostgreSQL diff, sync & backup
 
 Usage:
   pgtool diff  --from URL --to URL [flags]   show schema and data differences
   pgtool sync  --from URL --to URL [flags]   make the databases match
-  pgtool serve [--addr 127.0.0.1:8080]       start the web UI
+  pgtool storage add|list|remove             where backups are kept (local disk, S3, R2)
+  pgtool backup  add|remove|run|list|verify  back up databases
+  pgtool restore JOB [FILE] [flags]          restore a backup
+  pgtool serve [--addr 127.0.0.1:8080]       start the web UI and the backup scheduler
   pgtool version
 
 Connection strings can also come from PGTOOL_FROM and PGTOOL_TO.
@@ -45,7 +50,7 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var err error
 	code := 0
@@ -54,6 +59,12 @@ func main() {
 		code, err = cmdDiffSync(ctx, os.Args[2:], false)
 	case "sync":
 		code, err = cmdDiffSync(ctx, os.Args[2:], true)
+	case "storage":
+		err = cmdStorage(ctx, os.Args[2:])
+	case "backup":
+		err = cmdBackup(ctx, os.Args[2:])
+	case "restore":
+		err = cmdRestore(ctx, os.Args[2:])
 	case "serve":
 		err = cmdServe(ctx, os.Args[2:])
 	case "version", "--version", "-v":
@@ -127,9 +138,7 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	}
 	output(rep, false, false)
 	if !*yes {
-		fmt.Print(bold("\nApply these changes? [y/N] "))
-		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		if !confirm("\nApply these changes?") {
 			fmt.Println("Aborted, nothing changed.")
 			return 0, nil
 		}
@@ -147,12 +156,19 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	return 0, nil
 }
 
+func confirm(q string) bool {
+	fmt.Print(bold(q + " [y/N] "))
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	a := strings.ToLower(strings.TrimSpace(line))
+	return a == "y" || a == "yes"
+}
+
 func cmdServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	addr := fs.String("addr", "127.0.0.1:8080", "listen address")
 	fs.Parse(args)
-	fmt.Printf("pgtool web UI on http://%s\n", *addr)
-	return web.Serve(ctx, *addr)
+	log := func(s string) { fmt.Fprintln(os.Stderr, time.Now().Format("2006-01-02 15:04:05"), s) }
+	return web.Serve(ctx, *addr, os.Getenv("PGTOOL_PASSWORD"), log)
 }
 
 func hasDiff(r *engine.Report) bool {
