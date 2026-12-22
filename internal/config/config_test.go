@@ -164,3 +164,34 @@ func TestMaskKey(t *testing.T) {
 		t.Errorf("got %q", b)
 	}
 }
+
+func TestValidateHealth(t *testing.T) {
+	setup(t, "")
+	t.Setenv("PGTOOL_KEYCHAIN", "off")
+	mail := Channel{Type: "email", SMTP: "h:25", From: "a@example.com", To: "b@example.com"}
+	try := func(fn func(*Config)) error {
+		return Update(func(c *Config) error {
+			c.Connections["p"] = Connection{Params: map[string]string{"host": "h"}}
+			c.Channels["m"] = mail
+			fn(c)
+			return nil
+		})
+	}
+	bad := mail
+	bad.User = "u"
+	for want, fn := range map[string]func(*Config){
+		"saved connection":     func(c *Config) { c.Checks["x"] = Check{Conn: "postgres://u:pw@h/db"} },
+		"would not exist":      func(c *Config) { c.Checks["x"] = Check{Conn: "@p", Notify: []string{"nope"}} },
+		"schedule":             func(c *Config) { c.Checks["x"] = Check{Conn: "@p", Schedule: "often"} },
+		"password is required": func(c *Config) { c.Channels["y"] = bad },
+		"https://":             func(c *Config) { c.Channels["y"] = Channel{Type: "slack", Secret: "hooks.slack.com/x"} },
+		"slack or email":       func(c *Config) { c.Channels["y"] = Channel{Type: "sms"} },
+	} {
+		if err := try(fn); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "pw") {
+			t.Errorf("want %q, got %v", want, err)
+		}
+	}
+	if err := try(func(c *Config) { c.Checks["x"] = Check{Conn: "@p/db", Schedule: "@daily", Notify: []string{"m"}} }); err != nil {
+		t.Error(err)
+	}
+}

@@ -154,6 +154,34 @@ pgtool monitor --conn @prod cancel 1234       # sorguyu iptal et (kill: oturumu 
 - Başka kullanıcıların sorgularını görmek için kullanıcıya `pg_monitor` rolü verilmelidir.
 - İzlemenin kendisi de sunucuda saniyede yaklaşık bir transaction üretir ve bir iki bağlantı kullanır. Sekme arka plandayken durur.
 
+## Sağlık uyarıları
+
+Veritabanındaki index ve vacuum sorunlarını bulur, her biri için çözecek SQL'i gösterir. Yalnızca sistem kataloglarını okur; tabloları taramaz ve hiçbir şeyi değiştirmez.
+
+```bash
+pgtool health --conn @prod          # bir kez bak (sorun varsa çıkış kodu 1)
+
+pgtool notify add ekip --slack 'https://hooks.slack.com/services/...'
+pgtool notify add posta --smtp smtp.example.com:587 --user U --password P --from pgtool@example.com --to ben@example.com
+pgtool notify test ekip
+pgtool health add production --conn @prod --schedule "0 9 * * *" --notify ekip,posta
+```
+
+| Uyarı | Ne zaman |
+|---|---|
+| Kullanılmayan index | Hiç taranmamış, 1 MB'tan büyük. En az 7 günlük istatistik ister |
+| Tekrarlayan index | Kolonları başka bir index'in aynısı veya başlangıcı |
+| Index'siz foreign key | 1 MB'tan büyük tabloda; karşı tablodan her silme tüm tabloyu okur |
+| Geçersiz index | Yarıda kalmış `CREATE INDEX CONCURRENTLY` |
+| Vacuum ihtiyacı | Satırların %30'undan fazlası ve en az 10.000 satır ölü |
+| Transaction ID tükenmesi | Zorunlu durmaya giden yolun yaklaşık yarısı; %70'ten sonra kritik |
+
+- Mesaj yalnızca bir sorun **yeni çıktığında veya çözüldüğünde** gönderilir. Veritabanına üç denemede de ulaşılamazsa o da bildirilir.
+- Zamanlanmış kontroller `pgtool serve` içinde çalışır. Onu kullanmıyorsan `pgtool health run production` komutunu cron'dan çağır.
+- Kullanım sayıları her sunucuda ayrı tutulur. Bir index'i silmeden önce read replica'larda da kullanılmadığına bak.
+- UNIQUE, primary key ve bir foreign key'e yarayan index'ler hiç kullanılmamış olsa da "kullanılmayan" sayılmaz.
+- Webhook adresi ve SMTP parolası bağlantı parolalarıyla aynı yerde saklanır. Mesajlarda tablo ve index adları bulunur, satır verisi bulunmaz.
+
 ## Migration'lar
 
 Şema farkını sürümlü SQL dosyalarına çevirir ve bu dosyaları sırayla uygular. Dosyalar projenin git deposunda durur; hangi veritabanına hangilerinin uygulandığı o veritabanındaki `pgtool.migrations` tablosunda tutulur. Aynı işler web arayüzündeki **Migrations** sayfasından da yapılır.
@@ -253,6 +281,7 @@ internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kul
 internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
 internal/query/      SQL çalıştırma, dışa aktarma ve geçmiş
+internal/health/     sağlık kontrolleri, bildirim kanalları ve zamanlama
 internal/migrate/    migration dosyaları, uygulama ve geri alma
 internal/monitor/    oturumlar, kilitler, yavaş sorgular, boyut ve şişme
 internal/web/        HTTP API ve gömülü arayüz

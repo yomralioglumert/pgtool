@@ -17,6 +17,7 @@ import (
 	"github.com/yomralioglumert/pgtool/internal/backup"
 	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/engine"
+	"github.com/yomralioglumert/pgtool/internal/health"
 )
 
 //go:embed static
@@ -33,6 +34,7 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	connRoutes(mux, p)
 	monitorRoutes(mux, p)
 	migrateRoutes(mux)
+	healthRoutes(mux, p)
 	queryRoutes(mux)
 	backupRoutes(mux, m)
 	return guard(mux, password)
@@ -167,11 +169,17 @@ func Serve(ctx context.Context, addr, password string, log func(string)) error {
 		srv.Shutdown(sctx)
 	}()
 	go m.Schedule()
+	healthDone := make(chan struct{})
+	go func() {
+		defer close(healthDone)
+		health.NewScheduler(log).Loop(ctx)
+	}()
 	log("pgtool web UI on http://" + ln.Addr().String())
 	err = srv.Serve(ln)
 	cancel()
 	<-stopped
 	m.Wait()
+	<-healthDone
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
