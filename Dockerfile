@@ -21,8 +21,10 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags tim
       -ldflags "-s -w -X main.version=$VERSION" -o /pgtool ./cmd/pgtool
 
 FROM alpine:3.23
+LABEL org.opencontainers.image.licenses=Apache-2.0
 COPY --from=pgtools /out/ /
 COPY --from=build /pgtool /usr/local/bin/pgtool
+COPY LICENSE /usr/share/licenses/pgtool/LICENSE
 RUN pg_dump --version && pg_restore --version && psql --version \
  && addgroup -g 10001 pgtool && adduser -D -H -u 10001 -G pgtool pgtool \
  && mkdir /data && chown pgtool:pgtool /data

@@ -361,3 +361,7 @@ internal/auth/       web kullanıcıları, oturumlar ve etkinlik kaydı
 internal/web/        HTTP API ve gömülü arayüz
 deploy/helm/pgtool/  Kubernetes kurulumu
 ```
+
+## Lisans
+
+[Apache License 2.0](LICENSE)
