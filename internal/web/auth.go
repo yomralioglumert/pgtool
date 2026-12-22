@@ -139,7 +139,9 @@ var rules = map[string]rule{
 
 // public paths work without a login.
 var public = map[string]bool{
-	"/login.html": true, "/style.css": true, "/common.js": true,
+	"/login.html": true, "/style.css": true, "/common.js": true, "/icon.svg": true,
+	"/fonts/atkinson-next-latin.woff2": true, "/fonts/atkinson-next-latin-ext.woff2": true,
+	"/fonts/atkinson-mono-latin.woff2": true, "/fonts/atkinson-mono-latin-ext.woff2": true,
 	"/api/auth/state": true, "/api/auth/login": true, "/api/auth/setup": true,
 }
 

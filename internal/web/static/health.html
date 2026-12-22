@@ -3,35 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · health</title>
+<title>Health · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-.src{display:flex;gap:12px;align-items:end}.src>div{flex:1;max-width:460px}
-.item{padding:11px 14px;border-bottom:1px solid var(--line)}.item:last-child{border:0}
-.item .t{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.item b{font-weight:600;overflow-wrap:anywhere}
-.kind{font-size:12px;color:var(--mod)}.crit .kind{color:var(--del)}
-.item .d{color:var(--mute);font-size:13px;margin-top:3px;overflow-wrap:anywhere}
-.fix{display:flex;gap:8px;align-items:center;margin-top:7px}.fix code{flex:1;min-width:0;background:#0c0e12;border-radius:6px;padding:6px 10px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
-.job{margin-bottom:12px}.job.hasf{padding-bottom:0}
-.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top b{font-size:15px}.top .sp{flex:1}
-.meta{color:var(--mute);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-.op{margin-top:8px;font-size:13px;overflow-wrap:anywhere}.op.ok{color:var(--add)}.op.warn{color:var(--mod)}.op.bad{color:var(--del)}
-.sub{margin:12px -14px 0;border-top:1px solid var(--line)}
-.ok{color:var(--add)}
-.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)}.check input{margin-top:3px}
-#channels td{overflow-wrap:anywhere}#channels td:last-child{text-align:right}
+.src{display:flex;gap:12px;align-items:end}.src>div{flex:1;max-width:420px}.src+.err{margin-top:20px}
+.item{padding:14px 18px;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.item .t{display:flex;gap:4px 12px;align-items:baseline;flex-wrap:wrap}.item b{font-weight:650;overflow-wrap:anywhere}
+.kind{font-size:14px;color:var(--mod)}.crit .kind{color:var(--del);font-weight:600}
+.item .d{color:var(--mute);margin-top:3px;overflow-wrap:anywhere;max-width:90ch}
+.fix{display:flex;gap:8px;align-items:center;margin-top:10px}.fix code{flex:1;min-width:0;background:var(--sunk);border-radius:6px;padding:6px 12px;overflow-wrap:anywhere}
+.job.hasf{padding-bottom:0}.sub{margin:16px -18px 0;border-top:1px solid var(--line)}
+.ok{color:var(--add)}#kCron{margin-top:8px}
+#channels{overflow-x:auto}#channels td:last-child{text-align:right;white-space:nowrap}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html" class="on">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
+  <div class="page"><div><h1>Health</h1><p>Finds missing and unused indexes, tables that need a vacuum and other quiet problems. It only reads, and never runs a fix.</p></div></div>
   <div class="src"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><button class="primary" id="look">Check now</button></div>
   <div id="err" class="err" role="alert" hidden></div>
   <div id="out" role="status"></div>
   <h2>Scheduled checks<span class="sp"></span><button class="sm for-editor" id="addCheck">Add check</button></h2>
   <div id="checks"></div>
   <h2>Channels<span class="sp"></span><button class="sm for-admin" id="addChannel">Add channel</button></h2>
-  <div id="channels" class="card" style="padding:0"></div>
+  <div id="channels" class="card flush rows"></div>
 </main>
 
 <dialog id="ckDlg"><form method="dialog">
@@ -40,8 +37,8 @@
   <div class="f"><label for="kConn">Database</label><select id="kConn"></select></div>
   <div class="f"><label for="kSched">Schedule</label><select id="kSched">
     <option value="0 9 * * *">Every day, 09:00</option><option value="0 * * * *">Every hour</option><option value="0 9 * * 1">Every Monday, 09:00</option><option value="">Manual only</option><option value="custom">Custom cron…</option></select>
-    <input type="text" id="kCron" placeholder="30 9 * * 1-5" aria-label="Cron expression" style="margin-top:6px"></div>
-  <div class="f"><label>Send messages to</label><div id="kNotify"></div><div class="hint">Only when a problem is new or solved, not on every run.</div></div>
+    <input type="text" id="kCron" placeholder="30 9 * * 1-5" aria-label="Cron expression"></div>
+  <div class="f"><div class="label">Send messages to</div><div id="kNotify"></div><div class="hint">Only when a problem is new or solved, not on every run.</div></div>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save check</button></div>
 </form></dialog>
@@ -67,7 +64,6 @@
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 const conn = $('conn'), when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const api = (path, body) => call('/api/health/' + path, body), plural = n => n === 1 ? '1 problem' : `${n} problems`;
@@ -83,7 +79,7 @@ function findings(rep) {
     it.append(t, el('div', 'd', f.detail));
     if (f.fix) {
       const x = el('div', 'fix'), b = btn('Copy', '', async () => { try { await navigator.clipboard.writeText(f.fix); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(x.firstChild); } });
-      x.append(el('code', null, f.fix), b); it.append(x);
+      const code = el('code'); code.append(sqlText(f.fix)); x.append(code, b); it.append(x);
     }
     box.append(it);
   });
@@ -94,7 +90,7 @@ function findings(rep) {
 $('look').onclick = async () => {
   sessionStorage.setItem('pgtool.h.conn', conn.value.trim()); $('look').disabled = true; showErr(); $('out').replaceChildren(el('p', 'note', 'Checking…'));
   try {
-    const rep = await api('check', { conn: conn.value.trim() }), n = rep.findings.length, box = el('div', 'card'); box.style.padding = '0';
+    const rep = await api('check', { conn: conn.value.trim() }), n = rep.findings.length, box = el('div', 'card flush');
     box.append(findings(rep));
     $('out').replaceChildren(el('h2', n ? '' : 'ok', n ? plural(n) : '✓ No problems found'), ...(box.childNodes.length ? [box] : []));
   } catch (e) { $('out').replaceChildren(); showErr(e); }
@@ -121,7 +117,7 @@ function render() {
       if (msg) info.append(el('div', msg === 'Test message sent.' ? 'ok' : 'remove', msg));
       const test = btn('Send test', 'for-admin', async () => { test.disabled = true; try { await api('channel/test', { name: c.name }); tested[c.name] = 'Test message sent.'; } catch (e) { tested[c.name] = e.message; } render(); });
       td.append(test, ' ', btn('Edit', 'for-admin', () => editChannel(c)), ' ', btn('Remove', 'for-admin', () => remove('channel/delete', c.name)));
-      tr.append(el('td', null, c.name), el('td', 'det', c.type === 'slack' ? 'Slack' : 'E-mail'), info, td); t.append(tr);
+      tr.append(el('td', 'name', c.name), el('td', 'det', c.type === 'slack' ? 'Slack' : 'E-mail'), info, td); t.append(tr);
     });
     box.append(t);
   }
@@ -135,7 +131,7 @@ function card(k) {
   const n = r && r.report ? r.report.findings.length : 0;
   if (n) top.append(btn(open.has(k.name) ? 'Hide problems' : 'Show problems', '', () => { if (!open.delete(k.name)) open.add(k.name); render(); }));
   top.append(btn('Edit', 'for-editor', () => editCheck(k)), btn('Remove', 'for-editor', () => remove('delete', k.name)));
-  c.append(top, el('div', 'meta', [k.conn.slice(1), k.next ? `next ${when(k.next)}` : 'manual only', (k.notify || []).length ? `tells ${k.notify.join(', ')}` : 'no messages'].join('  ·  ')));
+  c.append(top, facts(['Database', k.conn.slice(1)], ['Next check', k.next ? when(k.next) : 'Manual only'], ['Tells', (k.notify || []).join(', ') || 'Nobody']));
   if (!r) c.append(el('div', 'op', 'Not run yet.'));
   else if (r.error) c.append(el('div', 'op bad', `Failed ${when(r.time)}: ${r.error}`));
   else c.append(el('div', 'op ' + (n ? 'warn' : 'ok'), `${n ? plural(n) : 'No problems'}, ${when(r.time)}`));

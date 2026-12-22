@@ -3,18 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · sign in</title>
+<title>Sign in · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-main{max-width:400px;padding-top:12vh}
-h1{font-size:18px;margin:0 0 6px}form{margin-top:16px}
+body{display:grid;grid-template-columns:minmax(0,400px);place-content:center;padding:24px 16px;background:var(--rail)}
+main{padding:0}.brand{justify-content:center;font-size:26px;margin-bottom:22px}
+.card{padding:28px;border:0}h1{font-size:22px;margin:0 0 6px}form{margin-top:18px}.f:last-of-type{margin-bottom:0}
 .actions button{flex:1}
 </style>
 </head>
 <body>
+<script src="common.js"></script>
 <main>
-  <div class="card" style="padding:24px" id="box" hidden>
-    <h1 id="title">Sign in to pgtool</h1>
+  <div class="brand"><img src="icon.svg" width="34" height="34" alt="">pgtool</div>
+  <div class="card" id="box" hidden>
+    <h1 id="title">Sign in</h1>
     <p class="note" id="text" hidden></p>
     <form id="form">
       <div class="f" id="codeBox" hidden><label for="code">Setup code</label><input type="text" id="code" autocomplete="off" spellcheck="false"></div>
@@ -27,7 +31,6 @@ h1{font-size:18px;margin:0 0 6px}form{margin-top:16px}
   </div>
   <div id="down" class="err" role="alert" hidden></div>
 </main>
-<script src="common.js"></script>
 <script>
 let setup = false;
 account.then(a => {

@@ -3,79 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · diff & sync</title>
+<title>Diff &amp; sync · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-#maskBox{margin-top:14px}#maskBox summary{cursor:pointer;color:var(--text);font-size:13px}#maskBox .pill{margin-left:6px}
-#mask{width:100%;resize:vertical;background:#0c0e12;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:9px 10px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}#mask:focus{outline:none;border-color:var(--acc)}
-.warn{color:var(--mod);font-size:13px;margin:8px 0 0;overflow-wrap:anywhere}#out .hint{overflow-wrap:anywhere}
+.ab{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:6px;font-weight:700;font-size:15px;flex:none}
+.ab.a{background:var(--a);color:var(--on-acc)}.ab.b{background:var(--b);color:var(--on-b)}
+.bridge{display:grid;grid-template-columns:minmax(0,1fr) 224px minmax(0,1fr)}
+.side{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+.side.a{border-left:5px solid var(--a)}.side.b{border-right:5px solid var(--b)}
+.side label{display:flex;gap:10px;align-items:center;font-size:17px;font-weight:650;margin-bottom:12px}
+.side p{margin:9px 0 0;color:var(--mute);font-size:14px}
+.link{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0 20px}
+.link::before{content:"";position:absolute;left:0;right:0;top:50%;height:2px;background:linear-gradient(90deg,var(--a),var(--b))}
+.link .seg{position:relative;width:100%}.link .seg button{padding-inline:8px}
+#swap{position:absolute;top:calc(50% + 28px)}
+.shows{display:none;margin:12px 0 0}.bridge:has(input:not([hidden]))+.shows{display:flex}
+.opts{display:grid;grid-template-columns:.8fr 1fr 1.2fr;margin-top:16px;padding:0}
+.opts fieldset{border:0;margin:0;padding:16px 18px 10px;min-width:0}.opts fieldset+fieldset{border-left:1px solid var(--line)}
+.opts legend{float:left;width:100%;font-size:16px;font-weight:650;padding:0;margin-bottom:12px}.opts legend~*{clear:both}
+.opts .f{margin-bottom:12px}#newer{margin-top:8px}
+#maskBox{margin-top:12px;padding:0}#maskBox summary{cursor:pointer;padding:12px 40px 12px 18px;font-weight:600;list-style:none;background:var(--chev) right 16px center/12px no-repeat}#maskBox summary::-webkit-details-marker{display:none}
+#maskBox summary small{font-weight:400;color:var(--mute);font-size:14px;margin-left:8px}
+#maskBox>div{padding:0 18px 18px}#maskBox .hint{margin:0 0 10px;font-size:14px;max-width:90ch}
+#mask{resize:vertical;font:13.5px/1.55 var(--mono)}#maskBox .actions{margin-top:10px}#maskBox .actions .hint{margin:0}
+.warn{color:var(--mod);margin:10px 0 0;overflow-wrap:anywhere}#out .hint{overflow-wrap:anywhere;font-size:14px;margin-top:10px}
+#plan{margin-top:28px;display:flex;gap:14px 40px;align-items:center;flex-wrap:wrap}
+#plan .what{flex:1;min-width:260px}#plan h2{margin:0;font-size:20px;flex-wrap:wrap;overflow-wrap:anywhere}#plan p{margin:4px 0 0;color:var(--mute);font-size:14px}
+.sum{display:flex;gap:28px}.sum div{line-height:1.25}.sum b{display:block;font-size:24px;font-weight:700}.sum span{font-size:14px;color:var(--mute)}
+.chg{border-bottom:1px solid var(--line)}.chg:last-child{border:0}
+.chg summary{display:grid;grid-template-columns:22px 92px minmax(0,1fr) 12px;gap:10px;align-items:baseline;padding:9px 16px;cursor:pointer;list-style:none;overflow-wrap:anywhere}
+.chg summary::-webkit-details-marker{display:none}.chg summary:hover{background:var(--hover)}.chg summary:focus-visible{outline-offset:-2px}
+.chg summary::after{content:"";width:12px;height:12px;align-self:center;background:var(--chev) center/12px no-repeat}
+.chg[open] summary::after{transform:rotate(180deg)}
+.chg pre{padding:12px 16px 14px 48px;border-top:1px solid var(--line)}
+.sym{font-weight:800;text-align:center;font-family:var(--mono)}.obj{color:var(--mute)}
+@media(max-width:1000px){.opts{grid-template-columns:1fr}.opts fieldset+fieldset{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:860px){.bridge{grid-template-columns:1fr}.link{flex-direction:row;padding:12px 0}.link::before{left:50%;right:auto;top:0;bottom:0;height:auto;width:2px;background:linear-gradient(var(--a),var(--b))}#swap{position:relative;top:0}.link .seg{width:auto}
+.side.a{border-left-width:1px;border-top:5px solid var(--a)}.side.b{border-right-width:1px;border-bottom:5px solid var(--b)}#sync{width:100%}}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/" class="on">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
-  <div class="conns">
-    <div class="card"><label for="from">A · source (from)</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
-    <button id="swap" title="Swap">⇄</button>
-    <div class="card"><label for="to">B · target (to)</label><input type="password" id="to" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
-  </div>
+  <div class="page"><div><h1>Diff &amp; sync</h1><p>Compare two databases, read the plan, then apply it. Comparing changes nothing.</p></div></div>
 
-  <div class="opts">
-    <div><label>Direction</label><div class="seg" id="mode"><button data-v="one-way" class="on">A → B</button><button data-v="two-way">A ⇄ B</button></div></div>
-    <div><label>Conflict (two-way)</label>
-      <select id="conflict"><option value="from">A wins</option><option value="to">B wins</option><option value="skip">Skip</option><option value="newer">Newer by column</option></select>
-      <input type="text" id="newer" placeholder="updated_at" style="margin-top:6px;display:none"></div>
-    <div><label>Include tables</label><input type="text" id="include" placeholder="public.*, orders"></div>
-    <div><label>Exclude tables</label><input type="text" id="exclude" placeholder="audit_*"></div>
+  <div class="bridge">
+    <div class="side a"><label for="from"><span class="ab a">A</span> Source</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"><p id="noteA"></p></div>
+    <div class="link">
+      <div class="seg" id="mode" role="group" aria-label="Direction"><button data-v="one-way" class="on" aria-pressed="true">One way</button><button data-v="two-way" aria-pressed="false">Both ways</button></div>
+      <button id="swap" class="sm">Swap A and B</button>
+    </div>
+    <div class="side b"><label for="to"><span class="ab b">B</span> <span id="nameB">Target</span></label><input type="password" id="to" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"><p id="noteB"></p></div>
   </div>
-  <div class="checks">
-    <label><input type="checkbox" id="schema" checked> Schema</label>
-    <label><input type="checkbox" id="data" checked> Data</label>
-    <label class="ow"><input type="checkbox" id="drop"> Drop objects missing in A</label>
-    <label class="ow"><input type="checkbox" id="delete"> Delete rows missing in A</label>
-    <label><input type="checkbox" id="trig"> Fire triggers while writing rows</label>
-    <label><input type="checkbox" id="show"> Show connection strings</label>
+  <label class="check shows"><input type="checkbox" id="show"> Show connection strings</label>
+
+  <div class="card opts">
+    <fieldset><legend>Compare</legend>
+      <label class="check"><input type="checkbox" id="schema" checked><span>Schema<small>Tables, columns, indexes, functions</small></span></label>
+      <label class="check"><input type="checkbox" id="data" checked><span>Data<small>Rows, matched by primary key</small></span></label>
+    </fieldset>
+    <fieldset><legend>Tables</legend>
+      <div class="f"><label for="include">Only these</label><input type="text" id="include" placeholder="public.*, orders"></div>
+      <div class="f"><label for="exclude">Leave out</label><input type="text" id="exclude" placeholder="audit_*"></div>
+    </fieldset>
+    <fieldset><legend>When applying</legend>
+      <div class="f tw"><label for="conflict">When A and B disagree</label>
+        <select id="conflict"><option value="from">A wins</option><option value="to">B wins</option><option value="skip">Skip it</option><option value="newer">The newer one wins, by column</option></select>
+        <input type="text" id="newer" placeholder="updated_at" aria-label="Column with the change time" hidden></div>
+      <label class="check ow"><input type="checkbox" id="drop"><span>Drop objects missing in A<small>Tables and columns that only B has</small></span></label>
+      <label class="check ow"><input type="checkbox" id="delete"><span>Delete rows missing in A<small>Off: rows that only B has are kept</small></span></label>
+      <label class="check"><input type="checkbox" id="trig"><span>Fire triggers while writing rows</span></label>
+    </fieldset>
   </div>
-  <details id="maskBox" class="ow">
-    <summary>Mask personal data <span class="pill" id="maskN" hidden></span></summary>
-    <p class="hint">Replaces values inside database A, so the real ones never leave it. One rule per line: <code>table.column=method</code>, with <code>*</code> as wildcard. Methods: email, phone, name, first_name, last_name, hash, last4, year, null, fixed:TEXT, keep.</p>
-    <textarea id="mask" rows="7" spellcheck="false" aria-label="Mask rules" placeholder="users.email=email&#10;*.phone=phone"></textarea>
-    <div class="actions" style="margin-top:8px"><button class="sm" id="suggest">Suggest rules</button><span class="hint" id="maskMsg" role="status"></span></div>
+  <details id="maskBox" class="card ow">
+    <summary>Mask personal data <span class="pill" id="maskN" hidden></span><small>Copy production to a test database without the real names and e-mails</small></summary>
+    <div>
+      <p class="hint">Replaces values inside database A, so the real ones never leave it. One rule per line: <code>table.column=method</code>, with <code>*</code> as wildcard. Methods: email, phone, name, first_name, last_name, hash, last4, year, null, fixed:TEXT, keep.</p>
+      <textarea id="mask" rows="7" spellcheck="false" aria-label="Mask rules" placeholder="users.email=email&#10;*.phone=phone"></textarea>
+      <div class="actions"><button class="sm" id="suggest">Suggest rules</button><span class="hint" id="maskMsg" role="status"></span></div>
+    </div>
   </details>
-  <div class="actions">
-    <button class="primary" id="compare">Compare</button>
-    <button class="danger for-editor" id="sync" disabled>Sync…</button>
-    <span id="status"></span>
+  <div class="actions"><button class="primary" id="compare">Compare</button><span id="status" role="status"></span></div>
+
+  <div id="plan" class="card" hidden>
+    <div class="what"><h2 id="planT"></h2><p id="planP"></p></div>
+    <div class="sum" id="sum"></div>
+    <button class="to-b for-editor" id="sync" disabled>Apply to B…</button>
   </div>
   <div id="out"></div>
 </main>
 
 <dialog id="confirm">
-  <h3 style="margin-top:0">Apply changes?</h3>
-  <p id="confirmText" style="color:var(--mute)"></p>
-  <div class="actions" style="justify-content:flex-end"><button id="no">Cancel</button><button class="danger" id="yes">Apply</button></div>
+  <h3>Apply changes?</h3>
+  <p class="hint" id="confirmText"></p>
+  <div class="actions"><button id="no">Cancel</button><button class="danger" id="yes">Apply</button></div>
 </dialog>
 
-<script src="common.js"></script>
 <script>
 let mode = 'one-way', last = null;
 
 const store = ['from','to','include','exclude'];
 store.forEach(k => { const v = sessionStorage.getItem('pgtool.'+k); if (v) $(k).value = v; });
-const pickFrom = picker($('from')), pickTo = picker($('to'));
-// A plan is only valid for the databases it was made for.
-['from', 'to'].forEach(k => ['input', 'change'].forEach(e => $(k).addEventListener(e, () => $('sync').disabled = true)));
+const pickFrom = picker($('from')), pickTo = picker($('to'), 'Choose a database');
+// A plan is only valid for the databases and options it was made for.
+function stale() {
+  if ($('sync').disabled) return;
+  $('sync').disabled = true; $('planP').textContent = 'Something changed above. Compare again before you apply.';
+}
+['schema', 'data', 'drop', 'delete', 'trig', 'conflict', 'newer', 'include', 'exclude'].forEach(k => $(k).addEventListener('change', stale));
+['from', 'to'].forEach(k => ['input', 'change'].forEach(e => $(k).addEventListener(e, stale)));
 
 $('mode').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   mode = b.dataset.v;
-  [...$('mode').children].forEach(x => x.classList.toggle('on', x === b));
-  document.querySelectorAll('.ow').forEach(x => x.style.display = mode === 'one-way' ? '' : 'none');
-  $('sync').disabled = true; maskCount();
+  [...$('mode').children].forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+  drawMode(); stale(); maskCount();
 });
-$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; pickFrom().then(loadMask); pickTo(); $('sync').disabled = true; });
+function drawMode() {
+  const one = mode === 'one-way';
+  document.querySelectorAll('.ow').forEach(x => x.hidden = !one);
+  document.querySelectorAll('.tw').forEach(x => x.hidden = one);
+  $('nameB').textContent = one ? 'Target' : 'Second database';
+  $('from').labels[0].lastChild.textContent = one ? ' Source' : ' First database';
+  $('noteA').textContent = one ? 'Only read, never changed.' : 'Gets what only B has.';
+  $('noteB').textContent = one ? 'Changed to match A.' : 'Gets what only A has. Nothing is deleted.';
+  $('sync').textContent = one ? 'Apply to B…' : 'Apply to both…';
+}
+drawMode();
+$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; pickFrom().then(loadMask); pickTo(); stale(); });
 $('show').addEventListener('change', e => { $('from').type = $('to').type = e.target.checked ? 'text' : 'password'; });
-$('conflict').addEventListener('change', e => { $('newer').style.display = e.target.value === 'newer' ? '' : 'none'; });
+$('conflict').addEventListener('change', e => { $('newer').hidden = e.target.value !== 'newer'; });
 
 // Rules belong to a source. They are remembered for saved connections only: a
 // connection string may hold a password and is not written to disk.
@@ -88,7 +146,7 @@ function loadMask() {
   maskOf = k; $('mask').value = k && localStorage.getItem(k) || ''; $('maskMsg').textContent = ''; maskCount();
 }
 $('from').addEventListener('change', loadMask);
-$('mask').addEventListener('input', () => { if (maskKey()) localStorage.setItem(maskKey(), $('mask').value); $('sync').disabled = true; maskCount(); });
+$('mask').addEventListener('input', () => { if (maskKey()) localStorage.setItem(maskKey(), $('mask').value); stale(); maskCount(); });
 $('suggest').addEventListener('click', async () => {
   $('suggest').disabled = true; $('maskMsg').textContent = 'Reading the schema…';
   try {
@@ -112,17 +170,20 @@ function options(apply) {
 }
 
 async function run(apply) {
+  if (!$('from').value.trim() || !$('to').value.trim()) { $('status').textContent = 'Choose both databases first.'; return; }
   $('compare').disabled = $('sync').disabled = true;
-  $('status').textContent = apply ? 'Syncing…' : 'Comparing…';
+  $('status').textContent = apply ? 'Applying…' : 'Comparing…';
+  const opt = options(apply);
   const t0 = performance.now();
   try {
-    const r = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(options(apply)) });
-    const j = await r.json();
-    render(j.report, j.error);
+    const res = await fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opt) });
+    if (res.status === 401) { location.assign('/login.html'); return; }
+    const text = await res.text(); let j; try { j = JSON.parse(text); } catch { throw new Error(text || res.statusText); }
+    render(j.report, j.error, opt);
     last = j.report;
-    $('status').textContent = j.error ? '' : `${apply ? 'Synced' : 'Compared'} in ${((performance.now()-t0)/1000).toFixed(2)}s`;
+    $('status').textContent = j.error ? '' : `${apply ? 'Applied' : 'Compared'} in ${((performance.now()-t0)/1000).toFixed(2)} s`;
     $('sync').disabled = !!j.error || !j.report || apply || !hasDiff(j.report);
-  } catch (e) { render(null, String(e)); $('status').textContent = ''; }
+  } catch (e) { render(null, e.message); $('status').textContent = ''; }
   $('compare').disabled = false;
 }
 
@@ -131,66 +192,82 @@ function hasDiff(r) {
     (r.data||[]).some(t => t.only_from + t.only_to + t.changed > 0);
 }
 
-function changes(title, list, into) {
-  const h = el('h2', null, title); h.append(el('small', null, `${(list||[]).length} change(s)`));
-  into.append(h);
-  const box = el('div', 'card list'); box.style.padding = '0';
-  if (!list || !list.length) box.append(el('div', 'empty', 'No changes'));
-  (list||[]).forEach(c => {
-    const row = el('div', 'row');
-    row.append(el('span', 'sym ' + c.category, c.category === 'add' ? '+' : c.category === 'remove' ? '−' : '~'), el('span', 'obj', c.object));
-    const n = el('span', null, c.name); if (c.detail) { n.append(' '); n.append(el('span', 'det', c.detail)); }
-    row.append(n);
-    const pre = el('pre', null, (c.sql||[]).join('\n')); pre.hidden = true;
-    row.addEventListener('click', () => pre.hidden = !pre.hidden);
-    box.append(row, pre);
+const count = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many || one + 's'}`;
+const SYM = { add: '+', remove: '−', modify: '~' }, WORD = { add: 'Added', remove: 'Removed', modify: 'Changed' };
+function changes(title, list, into, note) {
+  if (!list || !list.length) return;
+  const h = el('h2', null, title), all = btn('Show all SQL', '', () => {
+    const show = !boxes.every(d => d.open); boxes.forEach(d => d.open = show); label();
   });
-  into.append(box);
+  h.append(el('small', null, count(list.length, 'change')), el('span', 'sp'), all);
+  const box = el('div', 'card flush');
+  const boxes = list.map(c => {
+    const d = el('details', 'chg'), row = el('summary'), sym = el('span', 'sym ' + c.category, SYM[c.category] || '~'), n = el('span', null, c.name);
+    sym.title = WORD[c.category] || ''; sym.setAttribute('role', 'img'); sym.setAttribute('aria-label', sym.title);
+    if (c.detail) n.append(' ', el('span', 'det', c.detail));
+    row.append(sym, el('span', 'obj', c.object), n);
+    d.append(row, sqlPre((c.sql||[]).join('\n'))); d.addEventListener('toggle', label);
+    return d;
+  });
+  function label() { all.textContent = boxes.every(d => d.open) ? 'Hide all SQL' : 'Show all SQL'; }
+  box.append(...boxes); into.append(h); if (note) into.append(el('p', 'note', note)); into.append(box);
 }
 
-function render(r, err) {
-  const out = $('out'); out.replaceChildren();
-  if (err) out.append(el('div', 'err', err));
+function planCard(r, opt) {
+  const two = r.mode === 'two-way', data = r.data || [], sum = k => data.reduce((n, t) => n + (t[k] || 0), 0);
+  const schema = (r.schema_to_target||[]).length + (r.schema_to_source||[]).length, rows = sum('only_from') + sum('only_to') + sum('changed');
+  const differs = hasDiff(r), left = (r.schema_skipped||[]).length + data.filter(t => t.skipped).length;
+  $('plan').hidden = false; $('sync').hidden = r.applied || !differs;
+  $('planT').textContent = r.applied ? 'Changes applied' : differs ? 'Plan' : left ? 'Nothing to apply' : 'No differences found';
+  $('planP').textContent = `${r.from}${two ? ' ⇄ ' : ' → '}${r.to}`;
+  const tile = (n, text) => { const d = el('div'); d.append(el('b', null, n.toLocaleString()), el('span', null, text)); return d; }, box = $('sum');
+  box.replaceChildren();
+  if (opt.schema) box.append(tile(schema, schema === 1 ? 'schema change' : 'schema changes'));
+  if (r.applied) box.append(tile(['inserted_to', 'updated_to', 'deleted_to', 'inserted_from', 'updated_from'].reduce((n, k) => n + sum(k), 0), 'rows written'));
+  else if (opt.data) box.append(tile(rows, rows === 1 ? 'row differs' : 'rows differ'));
+}
+
+function render(r, err, opt) {
+  const out = $('out'); out.replaceChildren(); $('plan').hidden = true;
+  if (err) { const e = el('div', 'err', err); e.style.marginTop = '20px'; e.setAttribute('role', 'alert'); out.append(e); }
   if (!r) return;
-  const arrow = r.mode === 'two-way' ? ' ⇄ ' : ' → ';
-  const head = el('h2', null, (r.applied ? 'Applied ' : 'Plan ') + r.from + arrow + r.to);
-  head.append(el('span', 'pill', r.duration || ''));
-  out.append(head);
-  changes('Schema → B (target)', r.schema_to_target, out);
-  if (r.mode === 'two-way') changes('Schema → A (source)', r.schema_to_source, out);
-  if ((r.schema_skipped||[]).length) changes('Not applied (enable drop, or pick a conflict winner)', r.schema_skipped, out);
+  if (!err) planCard(r, opt);
+  const two = r.mode === 'two-way';
+  changes(two ? 'Schema changes in B' : 'Schema changes', r.schema_to_target, out);
+  if (two) changes('Schema changes in A', r.schema_to_source, out);
+  changes('Left alone', r.schema_skipped, out, two ? 'Different on both sides. Pick who wins to include them.' : 'Only B has these. Turn on “Drop objects missing in A” to include them.');
   if (r.data) {
-    const h = el('h2', null, 'Data'); out.append(h);
-    const box = el('div', 'card'); box.style.padding = '0';
-    const t = el('table'); const hr = el('tr');
+    const box = el('div', 'card flush'), t = el('table'), hr = el('tr');
     const cols = ['Table', 'Only in A', 'Only in B', 'Changed'];
-    if (r.applied) cols.push('B +ins', 'B ~upd', 'B −del', 'A +ins', 'A ~upd', 'Skipped');
+    if (r.applied) cols.push('Added to B', 'Updated in B', 'Deleted in B', ...(two ? ['Added to A', 'Updated in A', 'Skipped'] : []));
     cols.forEach((c, i) => hr.append(el('th', i ? 'n' : null, c)));
     t.append(hr);
     let same = 0;
     r.data.forEach(d => {
       if (!d.skipped && d.only_from + d.only_to + d.changed === 0 && !r.applied) { same++; return; }
-      const tr = el('tr'); tr.append(el('td', null, d.table));
-      if (d.skipped) { const td = el('td', 'det', 'skipped: ' + d.skipped); td.colSpan = cols.length - 1; tr.append(td); }
+      const tr = el('tr'); tr.append(el('td', 'name', d.table));
+      if (d.skipped) { const td = el('td', 'det', 'Not compared: ' + d.skipped); td.colSpan = cols.length - 1; tr.append(td); }
       else {
-        [[d.only_from,'add'],[d.only_to,'remove'],[d.changed,'modify']].forEach(([v, c]) => tr.append(el('td', 'n ' + (v ? c : 'det'), v)));
-        if (r.applied) [d.inserted_to, d.updated_to, d.deleted_to, d.inserted_from, d.updated_from, d.conflicts_skipped].forEach(v => tr.append(el('td', 'n', v || 0)));
+        [[d.only_from,'add'],[d.only_to, two ? 'add' : 'remove'],[d.changed,'modify']].forEach(([v, c]) => tr.append(el('td', 'n ' + (v ? c : 'det'), v.toLocaleString())));
+        if (r.applied) [d.inserted_to, d.updated_to, d.deleted_to, ...(two ? [d.inserted_from, d.updated_from, d.conflicts_skipped] : [])].forEach(v => tr.append(el('td', 'n', (v || 0).toLocaleString())));
       }
       t.append(tr);
     });
-    box.append(t);
-    if (same) box.append(el('div', 'empty', `${same} table(s) identical`));
-    if (r.data_note) box.append(el('div', 'empty', 'Note: ' + r.data_note));
-    out.append(box);
+    const h = el('h2', null, 'Rows'); if (same) h.append(el('small', null, count(same, 'table') + ' identical'));
+    out.append(h);
+    if (t.rows.length > 1) { box.style.overflowX = 'auto'; box.append(t); out.append(box); }
+    else out.append(el('p', 'note', same ? 'Every compared row is the same.' : 'No tables to compare.'));
+    if (!two && !opt.delete && !r.applied && r.data.some(d => d.only_to)) out.append(el('p', 'hint', 'Rows that only B has are kept. Turn on “Delete rows missing in A” to remove them.'));
+    if (r.data_note) out.append(el('p', 'hint', r.data_note[0].toUpperCase() + r.data_note.slice(1) + '.'));
     const names = l => l.slice(0, 8).join(', ') + (l.length > 8 ? ` and ${l.length - 8} more` : '');
-    if (r.masked) out.append(el('p', 'hint', `${r.masked.length} columns masked: ${names(r.masked)}`));
-    if (r.unmasked) out.append(el('p', 'warn', `Copied unmasked, looks like personal data: ${names(r.unmasked)}`));
+    if (r.masked) out.append(el('p', 'hint', `${count(r.masked.length, 'column')} masked: ${names(r.masked)}`));
+    if (r.unmasked && (r.applied || hasDiff(r))) out.append(el('p', 'warn', `${r.applied ? 'Copied' : 'Will be copied'} unmasked, looks like personal data: ${names(r.unmasked)}`));
   }
 }
 
 $('compare').addEventListener('click', () => run(false));
 $('sync').addEventListener('click', () => {
-  const dir = mode === 'two-way' ? 'both databases' : 'database B (target)';
+  const dir = mode === 'two-way' ? 'both databases' : 'database B';
   $('confirmText').textContent = `This writes to ${dir}. Schema changes are committed first, then data in one transaction per database.` + (last.unmasked ? ` ${last.unmasked.length} column${last.unmasked.length === 1 ? ' that looks' : 's that look'} like personal data will be copied unmasked.` : '');
   $('confirm').showModal();
 });

@@ -89,6 +89,8 @@ func TestSetup(t *testing.T) {
 	c := s.client()
 	c.want(200, "GET", "/healthz", "")
 	c.want(200, "GET", "/login.html", "")
+	c.want(200, "GET", "/icon.svg", "")
+	c.want(200, "GET", "/fonts/atkinson-next-latin.woff2", "")
 	c.want(303, "GET", "/", "")
 	c.want(401, "GET", "/api/connections", "")
 	c.want(422, "POST", "/api/auth/setup", `{"name":"root","password":"`+pw+`","code":"guess"}`)

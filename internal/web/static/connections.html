@@ -3,22 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · connections</title>
+<title>Connections · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-td:last-child{text-align:right;white-space:nowrap}
-td{overflow-wrap:anywhere}
-.hp{display:grid;grid-template-columns:1fr 110px;gap:12px}
-.res{font-size:13px;margin-bottom:12px;color:var(--mute);overflow-wrap:anywhere}.res.ok{color:var(--add)}.res.bad{color:var(--del)}
+#list{overflow-x:auto}td:last-child{text-align:right;white-space:nowrap}
+.hp{display:grid;grid-template-columns:1fr 110px;gap:14px}.hp+.hint{margin-top:-8px}
+.res{margin:0 0 16px}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html" class="on">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
+  <div class="page"><div><h1>Connections</h1><p id="where"></p></div><div class="do"><button class="primary for-admin" id="add">Add connection</button></div></div>
   <div id="err" class="err" role="alert" hidden></div>
-  <h2 style="margin-top:4px">Connections<span class="sp"></span><button class="primary sm for-admin" id="add">Add connection</button></h2>
-  <p class="note" id="where"></p>
-  <div id="list" class="card" style="padding:0"></div>
+  <div id="list" class="card flush rows"></div>
 </main>
 
 <dialog id="dlg"><form method="dialog">
@@ -38,18 +37,17 @@ td{overflow-wrap:anywhere}
     <option value="">Default (use it when offered)</option><option value="disable">Off</option><option value="require">Required</option>
     <option value="verify-ca">Required, check certificate</option><option value="verify-full">Required, check certificate and host</option></select></div>
   <div class="hint f" id="extra" hidden></div>
-  <div class="res" id="res" role="status" hidden></div>
+  <div class="res op" id="res" role="status" hidden></div>
   <div class="err f" role="alert" hidden></div>
-  <div class="actions"><button type="button" class="cancel">Cancel</button><button type="button" id="test">Test</button><button class="primary">Save connection</button></div>
+  <div class="actions"><button type="button" class="left" id="test">Test connection</button><button type="button" class="cancel">Cancel</button><button class="primary">Save connection</button></div>
 </form></dialog>
 
 <dialog id="del"><form method="dialog">
-  <h3 id="dTitle"></h3><p class="hint" style="font-size:13px">The saved password is removed too. The database is not touched.</p>
+  <h3 id="dTitle"></h3><p class="hint">The saved password is removed too. The database is not touched.</p>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 const fields = { cHost: 'host', cPort: 'port', cDb: 'dbname', cUser: 'user', cSsl: 'sslmode' };
 let list = [], extra = {};
@@ -60,7 +58,7 @@ async function refresh() {
   $('where').textContent = r.encrypted ? 'Passwords are stored encrypted on the server. Admins manage connections, everyone else uses them by name.' : r.plain_secrets ? 'No system keychain is in use on this computer. Passwords are stored as plain text in the config file, readable only by you.'
     : 'Passwords are kept in the system keychain. Use a connection on any page, or as @name on the command line.';
   const box = $('list'); box.replaceChildren();
-  if (!list.length) { box.append(el('div', 'empty', 'No connections yet.')); return; }
+  if (!list.length) { box.append(el('div', 'empty', 'No connections yet. Add one and use it by name on every page.')); return; }
   const t = el('table');
   list.forEach(c => {
     const tr = el('tr'), td = el('td'), p = c.params;
@@ -68,7 +66,7 @@ async function refresh() {
       $('dTitle').textContent = `Remove connection ${c.name}?`;
       dialog('del', () => call('/api/connections/delete', { name: c.name }));
     }));
-    tr.append(el('td', null, c.name), el('td', 'det', `${p.user || ''}@${p.host}${p.port ? ':' + p.port : ''}/${p.dbname || ''}`), td);
+    tr.append(el('td', 'name', c.name), el('td', 'mono', `${p.user || ''}@${p.host}${p.port ? ':' + p.port : ''}/${p.dbname || ''}`), td);
     t.append(tr);
   });
   box.append(t);
@@ -105,7 +103,7 @@ $('cHost').addEventListener('paste', async e => {
   try { const p = await call('/api/connections/parse', { url }); fill(p); if (p.password) $('cPass').value = p.password; $('res').hidden = true; }
   catch (x) { result('bad', x.message); }
 });
-function result(cls, text) { $('res').hidden = false; $('res').className = 'res ' + cls; $('res').textContent = text; }
+function result(cls, text) { $('res').hidden = false; $('res').className = 'res op ' + cls; $('res').textContent = text; }
 $('test').onclick = async () => {
   $('test').disabled = true; result('', 'Connecting…');
   try { result('ok', 'Connected to PostgreSQL ' + (await call('/api/connections/test', input())).version); } catch (x) { result('bad', x.message); }

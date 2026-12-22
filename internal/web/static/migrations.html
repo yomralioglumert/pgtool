@@ -3,28 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · migrations</title>
+<title>Migrations · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-.src{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-#list{padding:0;overflow-x:auto}
-#list td{vertical-align:top}#list tr:not(.sqlrow) td:last-child{text-align:right;white-space:nowrap}
-#list .ver{font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
-.st{font-size:13px;white-space:nowrap}.st.applied{color:var(--add)}.st.pending{color:var(--mod)}.st.changed,.st.missing{color:var(--del)}
-.nm{background:none;border:0;padding:0;text-align:left;overflow-wrap:anywhere}.nm:hover{color:var(--acc)}
-.sqlrow pre{padding:10px 12px;border:0;border-radius:6px;max-height:420px;overflow:auto}
-.sqlrow label{margin:8px 0 4px}
-.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)}.check input{margin-top:3px}
-#msg{color:var(--add);font-size:13px;margin-top:14px;overflow-wrap:anywhere}
-.plan{margin:0 0 12px;padding-left:20px;font-size:13px;max-height:200px;overflow:auto}
-@media(max-width:800px){.src{grid-template-columns:1fr}h2{flex-wrap:wrap}h2 #sum{flex-basis:100%}h2 .sp{display:none}
-#list tr:not(.sqlrow){display:flex;flex-wrap:wrap;gap:2px 12px;padding:8px 10px;border-bottom:1px solid var(--line)}#list tr:not(.sqlrow) td{border:0;padding:0}#list td:nth-child(2){flex:1 0 55%}
-#list tbody,#list table,.sqlrow,.sqlrow td{display:block}}
+.src{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px}
+#list{overflow-x:auto}#list td{vertical-align:top}#list tr:not(.sqlrow) td:last-child{text-align:right;white-space:nowrap}
+#list .ver{width:1%;font:13.5px/1.7 var(--mono);color:var(--mute);white-space:nowrap}
+.st{white-space:nowrap;font-weight:600}.st .det{font-weight:400}.st.applied{color:var(--add)}.st.pending{color:var(--mod)}.st.changed,.st.missing{color:var(--del)}
+.nm{background:none;border:0;padding:0;min-height:0;text-align:left;overflow-wrap:anywhere}.nm:hover:not(:disabled){background:none;color:var(--acc);text-decoration:underline}
+.nm::after{content:"";display:inline-block;width:11px;height:11px;margin-left:8px;background:var(--chev) center/11px no-repeat}.nm[aria-expanded=true]::after{transform:rotate(180deg)}
+.sqlrow>td{background:var(--sunk)}.sqlrow pre{padding:0 0 6px;max-height:420px;overflow:auto}.sqlrow .label{margin:4px 0}
+#msg{color:var(--add);margin-top:14px;overflow-wrap:anywhere}#msg:empty{display:none}
+.plan{margin:0 0 12px;padding-left:20px;max-height:200px;overflow:auto}
+@media(max-width:860px){.src{grid-template-columns:1fr}h2{flex-wrap:wrap}h2 #sum{flex-basis:100%}h2 .sp{display:none}
+#list tr:not(.sqlrow){display:flex;flex-wrap:wrap;gap:2px 12px;padding:10px 14px;border-bottom:1px solid var(--line)}#list tr:not(.sqlrow) td{border:0;padding:0}#list td:nth-child(2){flex:1 0 55%}
+#list .ver{width:auto}#list tbody,#list table,.sqlrow,.sqlrow td{display:block}}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html" class="on">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
+  <div class="page"><div><h1>Migrations</h1><p>Numbered SQL files that move a schema forward, and back.</p></div></div>
   <div class="src">
     <div><label for="dir">Migrations folder</label><input type="text" id="dir" placeholder="~/code/app/migrations" autocomplete="off" spellcheck="false"></div>
     <div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
@@ -32,7 +32,7 @@
   <div id="err" class="err" role="alert" hidden></div>
   <div id="msg" role="status"></div>
   <h2><span id="sum">Migrations</span><span class="sp"></span><button class="sm for-editor" id="undo" disabled>Undo last…</button><button class="sm for-editor" id="new">New migration…</button><button class="primary sm for-editor" id="up" disabled>Apply pending…</button></h2>
-  <div id="list" class="card"></div>
+  <div id="list" class="card flush"></div>
 </main>
 
 <dialog id="newDlg"><form method="dialog">
@@ -46,12 +46,11 @@
 </form></dialog>
 
 <dialog id="goDlg"><form method="dialog">
-  <h3 id="gTitle"></h3><ul class="plan" id="gList"></ul><p class="hint" id="gText" style="font-size:13px"></p>
+  <h3 id="gTitle"></h3><ul class="plan" id="gList"></ul><p class="hint" id="gText"></p>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger" id="gGo"></button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 const dir = $('dir'), conn = $('conn');
 dir.value = localStorage.getItem('pgtool.migrations.dir') || ''; conn.value = sessionStorage.getItem('pgtool.mig.conn') || '';
@@ -94,7 +93,7 @@ function draw(empty) {
     tr.append(el('td', 'ver', m.version), name, st, act); t.append(tr);
     if (open.has(m.version) && m.state !== 'missing') {
       const r = el('tr', 'sqlrow'), c = el('td'); c.colSpan = 4;
-      c.append(el('label', null, 'Up'), el('pre', null, m.sql || '(empty)'), el('label', null, 'Down'), el('pre', null, m.down_sql || '(empty)'));
+      c.append(el('div', 'label', 'Apply'), sqlPre(m.sql || '-- empty'), el('div', 'label', 'Undo'), sqlPre(m.down_sql || '-- empty'));
       r.append(c); t.append(r);
     }
   });

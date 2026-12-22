@@ -3,29 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · backups</title>
+<title>Backups · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-.job{margin-bottom:12px}
-.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.top b{font-size:15px}.top .sp{flex:1}
-.meta{color:var(--mute);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
-.op{margin-top:10px;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
-.op.ok{color:var(--add)}.op.bad{color:var(--del)}
-.files{margin-top:12px;border-top:1px solid var(--line)}
-.files td:last-child{text-align:right}
-.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text);margin-bottom:10px}
-.check input{margin-top:3px}
+.files{margin:16px -18px -18px;border-top:1px solid var(--line)}
+.files td:last-child,#storages td:last-child{text-align:right;white-space:nowrap}.files tr:last-child td{border:0}
+.meter{height:6px;border-radius:3px;background:var(--hover);margin-top:10px;overflow:hidden}.meter i{display:block;height:100%;background:var(--acc)}
+#jCron{margin-top:8px}#storages{overflow-x:auto}#rFile{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html" class="on">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
+  <div class="page"><div><h1>Backups</h1><p>Scheduled copies of your databases, kept where you choose.</p></div><div class="do"><button class="primary for-editor" id="addJob">Add job</button></div></div>
   <div id="err" class="err" role="alert" hidden></div>
-  <h2 style="margin-top:4px">Backup jobs<span class="sp"></span><button class="primary sm for-editor" id="addJob">Add job</button></h2>
   <div id="jobs"></div>
   <h2>Storages<span class="sp"></span><button class="sm for-admin" id="addStorage">Add storage</button></h2>
-  <div id="storages" class="card" style="padding:0"></div>
+  <div id="storages" class="card flush rows"></div>
 </main>
 
 <dialog id="jobDlg"><form method="dialog">
@@ -37,7 +32,7 @@
     <div><label for="jSched">Schedule</label><select id="jSched">
       <option value="">Manual only</option><option value="0 * * * *">Every hour</option><option value="0 */6 * * *">Every 6 hours</option>
       <option value="0 3 * * *">Every day, 03:00</option><option value="0 3 * * 0">Every Sunday, 03:00</option><option value="custom">Custom cron…</option></select>
-      <input type="text" id="jCron" placeholder="30 2 * * 1-5" aria-label="Cron expression" style="margin-top:6px"></div>
+      <input type="text" id="jCron" placeholder="30 2 * * 1-5" aria-label="Cron expression"></div>
   </div>
   <div class="two f">
     <div><label for="jLast">Keep newest</label><input type="text" inputmode="numeric" id="jLast" placeholder="7"></div>
@@ -68,7 +63,7 @@
 
 <dialog id="rsDlg"><form method="dialog">
   <h3>Restore backup</h3>
-  <p class="hint" id="rFile" style="font-size:13px;overflow-wrap:anywhere"></p>
+  <p class="hint" id="rFile"></p>
   <label class="check"><input type="radio" name="rMode" value="new" checked> Into a new database. Nothing existing is touched.</label>
   <div class="f" id="rNewBox"><label for="rNew">New database name</label><input type="text" id="rNew" autocomplete="off"></div>
   <label class="check"><input type="radio" name="rMode" value="over"> Overwrite the existing database. If it fails, everything is rolled back.</label>
@@ -81,12 +76,11 @@
 </form></dialog>
 
 <dialog id="delDlg"><form method="dialog">
-  <h3 id="dTitle"></h3><p class="hint" id="dText" style="font-size:13px"></p>
+  <h3 id="dTitle"></h3><p class="hint" id="dText"></p>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 const size = n => { let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + ['B','KB','MB','GB','TB'][i]; };
 const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -121,7 +115,7 @@ const act = (path, body) => api(path, body).then(refresh, showErr);
 function render() {
   const keep = document.activeElement && document.activeElement.dataset.k;
   $('jobs').replaceChildren(...state.jobs.map(jobCard));
-  if (!state.jobs.length) $('jobs').append(el('div', 'card empty', state.storages.length ? 'No jobs yet. Add one to back up a database.' : 'Add a storage first, then a job that writes to it.'));
+  if (!state.jobs.length) $('jobs').append(el('div', 'card empty', state.storages.length ? 'No jobs yet. Add one to back up a database.' : 'Start with a storage: the folder or bucket your backups go to. Then add a job that writes to it.'));
   $('addJob').disabled = !state.storages.length;
   const box = $('storages'); box.replaceChildren();
   if (!state.storages.length) box.append(el('div', 'empty', 'No storages yet.'));
@@ -132,7 +126,7 @@ function render() {
       const where = s.type === 'local' ? s.path : [s.endpoint || 'AWS', s.bucket, s.prefix].filter(Boolean).join(' / ');
       const td = el('td'); td.style.textAlign = 'right';
       td.append(btn('Edit', 'for-admin', () => editStorage(s)), ' ', btn('Remove', 'for-admin', () => remove('storage', s.name)));
-      tr.append(el('td', null, s.name), el('td', 'det', s.type === 'local' ? 'Local' : 'S3'), el('td', 'det', where), td);
+      tr.append(el('td', 'name', s.name), el('td', 'det', s.type === 'local' ? 'Local' : 'S3'), el('td', 'det', where), td);
       t.append(tr);
     });
     box.append(t);
@@ -155,7 +149,7 @@ function jobCard(j) {
   }), btn('Edit', 'for-editor', () => editJob(j)), btn('Remove', 'for-editor', () => remove('job', j.name)));
   c.append(top);
   const keep = [j.keep_last && `newest ${j.keep_last}`, j.keep_days && `${j.keep_days} days`].filter(Boolean).join(' or ');
-  c.append(el('div', 'meta', [`${j.conn} → ${j.storage}`, j.next ? `next ${when(j.next)}` : 'manual only', keep ? `keeps ${keep}` : 'keeps everything'].join('  ·  ')));
+  c.append(facts(['Database', j.conn], ['Stored in', j.storage], ['Next backup', j.next ? when(j.next) : 'Manual only'], ['Keeps', keep || 'Everything']));
   if (j.op) {
     const o = j.op;
     let text, cls = '';
@@ -165,6 +159,7 @@ function jobCard(j) {
     } else if (o.error) { cls = 'bad'; text = `${o.kind === 'backup' ? 'Backup' : 'Restore'} failed ${when(o.finished)}: ${o.error}`; }
     else { cls = 'ok'; text = `${o.kind === 'backup' ? 'Backed up' : 'Restored'} ${when(o.finished)}: ${o.message}`; }
     c.append(el('div', 'op ' + cls, text));
+    if (busy && o.total) { const m = el('div', 'meter'), i = el('i'); i.style.width = Math.min(100, 100 * o.bytes / o.total) + '%'; m.append(i); c.append(m); }
   }
   if (open.has(j.name)) {
     const box = el('div', 'files'), fs = files[j.name];
