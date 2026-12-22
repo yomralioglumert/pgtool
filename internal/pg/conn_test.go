@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func TestExplainNoHost(t *testing.T) {
+func TestExplain(t *testing.T) {
 	t.Setenv("PGHOST", "")
 	t.Setenv("PGSERVICE", "")
 	dial := errors.New("dial error")
@@ -16,7 +16,7 @@ func TestExplainNoHost(t *testing.T) {
 		" ": true, "postgres://": true, "user=x": true, "dbname=shop": true,
 		"postgres://u@localhost/db": false, "host=/tmp dbname=shop": false, "service=prod": false,
 	} {
-		err := ExplainNoHost(conn, dial)
+		err := Explain(conn, dial)
 		if got := strings.Contains(err.Error(), "has no host"); got != want {
 			t.Errorf("%q: explained = %v, want %v", conn, got, want)
 		}
@@ -24,11 +24,15 @@ func TestExplainNoHost(t *testing.T) {
 			t.Errorf("%q: the original error is lost", conn)
 		}
 	}
-	if err := ExplainNoHost("user=x", &pgconn.PgError{Code: "28P01"}); strings.Contains(err.Error(), "has no host") {
+	if err := Explain("user=x", &pgconn.PgError{Code: "28P01"}); strings.Contains(err.Error(), "has no host") {
 		t.Error("an answer from a server was explained as a missing host")
 	}
+	pooler := &pgconn.PgError{Code: "08P01", Message: "unsupported startup parameter: check_function_bodies"}
+	if err := Explain("postgres://u@h:25061/pool", pooler); !strings.Contains(err.Error(), "connection pooler") || !errors.Is(err, pooler) {
+		t.Errorf("pooler: %v", err)
+	}
 	t.Setenv("PGHOST", "db")
-	if err := ExplainNoHost("user=x", dial); err != dial {
+	if err := Explain("user=x", dial); err != dial {
 		t.Error("PGHOST gives the host")
 	}
 }

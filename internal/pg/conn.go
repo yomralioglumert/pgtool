@@ -41,16 +41,25 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, ExplainNoHost(url, fmt.Errorf("connect %s: %w", Redact(url), err))
+		return nil, Explain(url, fmt.Errorf("connect %s: %w", Redact(url), err))
 	}
 	return pool, nil
 }
 
-// ExplainNoHost adds the likely reason to a failed connect when conn names no
-// host: the driver then tries a local socket, which says nothing to someone who
-// forgot the host. An error from a server that answered is left alone.
-func ExplainNoHost(conn string, err error) error {
-	if err == nil || Code(err) != "" || os.Getenv("PGHOST") != "" || os.Getenv("PGSERVICE") != "" {
+// Explain puts the likely reason in front of a failed connect where the
+// driver's own message does not show it.
+func Explain(conn string, err error) error {
+	if err == nil {
+		return nil
+	}
+	// PgBouncer and similar poolers refuse settings they do not know. pgtool
+	// needs those for the whole session, which a pooler cannot promise.
+	if strings.Contains(err.Error(), "unsupported startup parameter") {
+		return fmt.Errorf("this address is a connection pooler (PgBouncer), and pgtool needs a direct connection. Use the port and database name of the server itself, on DigitalOcean port 25060 and not the name of the pool\n%w", err)
+	}
+	// Without a host the driver tries a local socket. An error from a server
+	// that answered is left alone.
+	if Code(err) != "" || os.Getenv("PGHOST") != "" || os.Getenv("PGSERVICE") != "" {
 		return err
 	}
 	ci, perr := ParseConninfo(conn)
