@@ -48,3 +48,6 @@ h2 .sp{flex:1}
 select.pick{margin-bottom:6px}select.pick.on{margin-bottom:0}
 .note{color:var(--mute);font-size:13px;margin:0 0 12px}
 [hidden]{display:none!important}
+.me{margin-left:auto;display:flex;gap:8px;align-items:center;white-space:nowrap}
+body[data-role=viewer] .for-editor,body[data-role=viewer] .for-admin,body[data-role=editor] .for-admin,body[data-role=viewer] nav a[href="query.html"]{display:none}
+@media(max-width:800px){header{flex-wrap:wrap}}

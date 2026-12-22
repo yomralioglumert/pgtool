@@ -136,6 +136,12 @@ func backupRoutes(mux *http.ServeMux, m *backup.Manager) {
 		if !readJSON(w, r, &in) {
 			return
 		}
+		if in.URL != "" {
+			if err := checkConn(r.Context(), in.URL); err != nil {
+				fail(w, err)
+				return
+			}
+		}
 		reply(w, config.Update(func(c *config.Config) error {
 			old := c.Backups[in.Name]
 			in.Password = ""
@@ -206,6 +212,12 @@ func backupRoutes(mux *http.ServeMux, m *backup.Manager) {
 		}
 		if !readJSON(w, r, &in) {
 			return
+		}
+		if in.To != "" {
+			if err := checkConn(r.Context(), in.To); err != nil {
+				fail(w, err)
+				return
+			}
 		}
 		j := openJob(w, in.Name)
 		if j == nil {

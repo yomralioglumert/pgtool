@@ -55,17 +55,17 @@ func TestHistory(t *testing.T) {
 	Remember(Entry{SQL: "SELECT 'again'"})
 	Remember(Entry{SQL: "SELECT 'again'", Millis: 7})
 	Remember(Entry{SQL: "ALTER ROLE x PASSWORD 'hunter2'"})
-	es, err := History()
+	es, err := History("")
 	if err != nil || len(es) != historyMax || es[0].Millis != 7 || es[1].SQL != "seed" {
 		t.Fatalf("%v, %d entries, newest %+v", err, len(es), es[0])
 	}
-	if err := ClearHistory(); err != nil {
+	if err := ClearHistory(""); err != nil {
 		t.Fatal(err)
 	}
-	if es, err := History(); err != nil || len(es) != 0 {
+	if es, err := History(""); err != nil || len(es) != 0 {
 		t.Errorf("%v %v", es, err)
 	}
-	if err := ClearHistory(); err != nil {
+	if err := ClearHistory(""); err != nil {
 		t.Errorf("clearing twice: %v", err)
 	}
 }

@@ -1,0 +1,74 @@
+image:
+  repository: ghcr.io/yomralioglumert/pgtool
+  tag: ""            # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []  # - name: my-registry
+
+# The key that encrypts saved passwords. Without it they cannot be read again,
+# so keep a copy outside the cluster. When both are empty a random key is made
+# at install time and kept across upgrades. Tools that only render the chart
+# (Argo CD, helm template) would make a new one every time: use existingSecret.
+secretKey:
+  value: ""
+  existingSecret: ""  # a Secret with the key PGTOOL_SECRET_KEY
+
+# The first admin. When all are empty, the web UI asks for a setup code that is
+# written to the pod's log.
+admin:
+  user: admin
+  password: ""
+  existingSecret: ""  # a Secret with the key PGTOOL_ADMIN_PASSWORD
+
+persistence:
+  size: 10Gi          # also holds backups in "local" storages under /data
+  storageClass: ""    # default: the cluster's default class
+  accessModes: [ReadWriteOnce]
+  existingClaim: ""
+
+# Restores unpack the whole backup here first.
+tmp:
+  sizeLimit: ""       # e.g. 50Gi
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  host: pgtool.example.com
+  tlsSecret: ""       # Secret with the certificate
+  # Comparing or syncing big databases is one long request. Raise the
+  # controller's timeout, for ingress-nginx for example:
+  #   nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  annotations: {}
+
+# Gateway API, instead of an ingress.
+httpRoute:
+  enabled: false
+  parentRefs: []      # - name: my-gateway
+  hostnames: []       # - pgtool.example.com
+
+# Use X-Forwarded-For for client addresses in the activity log and the login
+# limit. Default: only with an ingress or httpRoute, which set the header.
+trustProxy: null
+
+timezone: UTC         # for backup schedules, e.g. Europe/Istanbul
+
+env: []               # more variables, e.g. for ${NAME} references in saved connections
+envFrom: []
+volumes: []
+volumeMounts: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 1Gi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

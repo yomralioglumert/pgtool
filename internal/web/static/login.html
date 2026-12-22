@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · sign in</title>
+<link rel="stylesheet" href="style.css">
+<style>
+main{max-width:400px;padding-top:12vh}
+h1{font-size:18px;margin:0 0 6px}form{margin-top:16px}
+.actions button{flex:1}
+</style>
+</head>
+<body>
+<main>
+  <div class="card" style="padding:24px" id="box" hidden>
+    <h1 id="title">Sign in to pgtool</h1>
+    <p class="note" id="text" hidden></p>
+    <form id="form">
+      <div class="f" id="codeBox" hidden><label for="code">Setup code</label><input type="text" id="code" autocomplete="off" spellcheck="false"></div>
+      <div class="f"><label for="name">User name</label><input type="text" id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+      <div class="f"><label for="pass">Password</label><input type="password" id="pass" autocomplete="current-password" required></div>
+      <div class="f" id="againBox" hidden><label for="again">Password again</label><input type="password" id="again" autocomplete="new-password"></div>
+      <div id="err" class="err f" role="alert" hidden></div>
+      <div class="actions"><button class="primary" id="go">Sign in</button></div>
+    </form>
+  </div>
+  <div id="down" class="err" role="alert" hidden></div>
+</main>
+<script src="common.js"></script>
+<script>
+let setup = false;
+account.then(a => {
+  if (!a.accounts || a.user) { location.replace('/'); return; }
+  setup = a.setup;
+  if (setup) {
+    $('title').textContent = 'Create the first admin';
+    $('text').textContent = 'The setup code is in the server log. On Kubernetes: kubectl logs, with Docker: docker logs.';
+    $('go').textContent = 'Create account'; $('pass').autocomplete = 'new-password';
+    $('text').hidden = $('codeBox').hidden = $('againBox').hidden = false;
+    $('code').required = $('again').required = true;
+  }
+  $('box').hidden = false; $(setup ? 'code' : 'name').focus();
+}, e => { $('down').textContent = e.message; $('down').hidden = false; });
+$('form').onsubmit = async e => {
+  e.preventDefault(); showErr();
+  if (setup && $('pass').value !== $('again').value) { showErr(new Error('The passwords are not the same.')); return; }
+  $('go').disabled = true;
+  try {
+    await call('/api/auth/' + (setup ? 'setup' : 'login'), { name: $('name').value.trim(), password: $('pass').value, code: $('code').value.trim() });
+    location.replace('/');
+  } catch (x) { showErr(x); }
+  $('go').disabled = false;
+};
+</script>
+</body>
+</html>

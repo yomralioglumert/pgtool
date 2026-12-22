@@ -22,9 +22,9 @@
 <header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html" class="on">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
 <main>
   <div id="err" class="err" role="alert" hidden></div>
-  <h2 style="margin-top:4px">Backup jobs<span class="sp"></span><button class="primary sm" id="addJob">Add job</button></h2>
+  <h2 style="margin-top:4px">Backup jobs<span class="sp"></span><button class="primary sm for-editor" id="addJob">Add job</button></h2>
   <div id="jobs"></div>
-  <h2>Storages<span class="sp"></span><button class="sm" id="addStorage">Add storage</button></h2>
+  <h2>Storages<span class="sp"></span><button class="sm for-admin" id="addStorage">Add storage</button></h2>
   <div id="storages" class="card" style="padding:0"></div>
 </main>
 
@@ -131,7 +131,7 @@ function render() {
       const tr = el('tr');
       const where = s.type === 'local' ? s.path : [s.endpoint || 'AWS', s.bucket, s.prefix].filter(Boolean).join(' / ');
       const td = el('td'); td.style.textAlign = 'right';
-      td.append(btn('Edit', '', () => editStorage(s)), ' ', btn('Remove', '', () => remove('storage', s.name)));
+      td.append(btn('Edit', 'for-admin', () => editStorage(s)), ' ', btn('Remove', 'for-admin', () => remove('storage', s.name)));
       tr.append(el('td', null, s.name), el('td', 'det', s.type === 'local' ? 'Local' : 'S3'), el('td', 'det', where), td);
       t.append(tr);
     });
@@ -147,12 +147,12 @@ function jobCard(j) {
   top.append(el('b', null, j.name));
   if (j.encrypted) top.append(el('span', 'pill', 'encrypted'));
   top.append(el('span', 'sp'));
-  if (busy) top.append(btn('Cancel', '', () => act('cancel', { name: j.name })));
-  else top.append(btn('Back up now', 'primary', () => act('run', { name: j.name })));
+  if (busy) top.append(btn('Cancel', 'for-editor', () => act('cancel', { name: j.name })));
+  else top.append(btn('Back up now', 'primary for-editor', () => act('run', { name: j.name })));
   top.append(btn(open.has(j.name) ? 'Hide backups' : 'Show backups', '', async () => {
     if (!open.delete(j.name)) { open.add(j.name); await loadFiles(j.name); }
     render();
-  }), btn('Edit', '', () => editJob(j)), btn('Remove', '', () => remove('job', j.name)));
+  }), btn('Edit', 'for-editor', () => editJob(j)), btn('Remove', 'for-editor', () => remove('job', j.name)));
   c.append(top);
   const keep = [j.keep_last && `newest ${j.keep_last}`, j.keep_days && `${j.keep_days} days`].filter(Boolean).join(' or ');
   c.append(el('div', 'meta', [`${j.conn} → ${j.storage}`, j.next ? `next ${when(j.next)}` : 'manual only', keep ? `keeps ${keep}` : 'keeps everything'].join('  ·  ')));
@@ -174,7 +174,7 @@ function jobCard(j) {
     else {
       const t = el('table');
       fs.forEach(f => {
-        const tr = el('tr'), td = el('td'), b = btn('Restore…', '', () => restore(j, f));
+        const tr = el('tr'), td = el('td'), b = btn('Restore…', 'for-editor', () => restore(j, f));
         b.disabled = !!busy; b.dataset.k = 'r' + f.name; td.append(b);
         tr.append(el('td', null, when(f.time)), el('td', 'n det', size(f.size)), el('td', 'det', f.encrypted ? 'encrypted' : ''), td);
         tr.title = f.name;

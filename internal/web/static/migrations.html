@@ -31,7 +31,7 @@
   </div>
   <div id="err" class="err" role="alert" hidden></div>
   <div id="msg" role="status"></div>
-  <h2><span id="sum">Migrations</span><span class="sp"></span><button class="sm" id="undo" disabled>Undo last…</button><button class="sm" id="new">New migration…</button><button class="primary sm" id="up" disabled>Apply pending…</button></h2>
+  <h2><span id="sum">Migrations</span><span class="sp"></span><button class="sm for-editor" id="undo" disabled>Undo last…</button><button class="sm for-editor" id="new">New migration…</button><button class="primary sm for-editor" id="up" disabled>Apply pending…</button></h2>
   <div id="list" class="card"></div>
 </main>
 
@@ -63,8 +63,12 @@ const target = () => conn.value.startsWith('@') ? conn.value.slice(1) : 'the cho
 async function refresh() {
   const n = ++seq; list = [];
   localStorage.setItem('pgtool.migrations.dir', dir.value.trim()); sessionStorage.setItem('pgtool.mig.conn', conn.value.trim());
-  const ready = dir.value.trim() && conn.value.trim(); $('new').disabled = !ready;
-  if (!ready) { showErr(); draw('Choose the folder with your migration files and a database.'); return; }
+  // A server with accounts has its own folder; here an empty one means that.
+  const ownDir = (await account.catch(() => ({}))).accounts;
+  if (n !== seq) return;
+  if (ownDir) dir.placeholder = 'The server\'s migrations folder';
+  const ready = (dir.value.trim() || ownDir) && conn.value.trim(); $('new').disabled = !ready;
+  if (!ready) { showErr(); draw(ownDir ? 'Choose a database.' : 'Choose the folder with your migration files and a database.'); return; }
   try { const r = await api('status'); if (n !== seq) return; showErr(); list = r.migrations; draw(`No migrations in ${r.dir} yet.`); }
   catch (e) { if (n === seq) { showErr(e); draw(''); } }
 }
@@ -84,9 +88,9 @@ function draw(empty) {
     const note = NOTE[m.state] || (m.late ? 'Older than a migration that is already applied.' : m.state === 'applied' && !m.can_undo ? 'Has no undo SQL.' : '');
     if (note) name.append(el('div', 'det', note));
     if (m.applied_at) st.append(el('div', 'det', `${new Date(m.applied_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`));
-    if (m.state === 'pending') act.append(btn('Mark as applied', '', () => mark(m, true)));
-    if (m.state === 'changed') act.append(btn('Accept the edit', '', () => mark(m, true)));
-    if (m.state === 'missing') act.append(btn('Forget', '', () => mark(m, false)));
+    if (m.state === 'pending') act.append(btn('Mark as applied', 'for-editor', () => mark(m, true)));
+    if (m.state === 'changed') act.append(btn('Accept the edit', 'for-editor', () => mark(m, true)));
+    if (m.state === 'missing') act.append(btn('Forget', 'for-editor', () => mark(m, false)));
     tr.append(el('td', 'ver', m.version), name, st, act); t.append(tr);
     if (open.has(m.version) && m.state !== 'missing') {
       const r = el('tr', 'sqlrow'), c = el('td'); c.colSpan = 4;

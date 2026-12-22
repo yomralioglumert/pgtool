@@ -2,12 +2,49 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/engine"
 	"github.com/yomralioglumert/pgtool/internal/migrate"
 )
+
+// migrationsDir is the folder asked for. With accounts the folder is on a
+// server the user has no other access to, so it stays inside PGTOOL_MIGRATIONS,
+// or the folder migrations next to the config.
+func migrationsDir(ctx context.Context, dir string) (string, error) {
+	if requestOf(ctx) == nil {
+		return migrate.Dir(dir)
+	}
+	root := os.Getenv("PGTOOL_MIGRATIONS")
+	if root == "" {
+		p, err := config.Path()
+		if err != nil {
+			return "", err
+		}
+		root = filepath.Join(filepath.Dir(p), "migrations")
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if dir = strings.TrimSpace(dir); dir == "" {
+		return root, nil
+	}
+	if filepath.IsAbs(dir) {
+		if dir, err = filepath.Rel(root, dir); err != nil {
+			return "", err
+		}
+	}
+	if !filepath.IsLocal(dir) {
+		return "", fmt.Errorf("the migrations folder must be inside %s", root)
+	}
+	return filepath.Join(root, dir), nil
+}
 
 func migrateRoutes(mux *http.ServeMux) {
 	type input struct {
@@ -26,12 +63,12 @@ func migrateRoutes(mux *http.ServeMux) {
 			if !readJSON(w, r, &in) {
 				return
 			}
-			dir, err := migrate.Dir(in.Dir)
+			dir, err := migrationsDir(r.Context(), in.Dir)
 			if err != nil {
 				fail(w, err)
 				return
 			}
-			conn, err := config.ResolveConn(in.Conn)
+			conn, err := resolveConn(r.Context(), in.Conn)
 			if err != nil {
 				fail(w, err)
 				return
@@ -59,7 +96,7 @@ func migrateRoutes(mux *http.ServeMux) {
 	handle("new", func(ctx context.Context, conn, dir string, in input) (any, error) {
 		plan := &engine.MigrationPlan{}
 		if in.From != "" {
-			from, err := config.ResolveConn(in.From)
+			from, err := resolveConn(ctx, in.From)
 			if err != nil {
 				return nil, err
 			}

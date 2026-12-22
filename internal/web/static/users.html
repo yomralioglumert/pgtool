@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · users</title>
+<link rel="stylesheet" href="style.css">
+<style>
+#users td:last-child{text-align:right;white-space:nowrap}
+#users{overflow-x:auto}#users td{white-space:nowrap}#users select{width:auto;padding:5px 8px}
+#log{overflow-x:auto}#log td{vertical-align:top}#log td:nth-child(-n+3){white-space:nowrap}
+#log td:last-child{overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;min-width:260px}
+.bad{color:var(--del)}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<main>
+  <div id="err" class="err" role="alert" hidden></div>
+  <h2 style="margin-top:4px">Users<span class="sp"></span><button class="primary sm" id="add">Add user</button></h2>
+  <p class="note">Viewers see diffs, backups, migrations and monitoring. Editors also run SQL, syncs, migrations, backups and restores on saved connections. Admins also manage connections, storages and users.</p>
+  <div id="users" class="card" style="padding:0"></div>
+  <h2>Activity<small>last 500 events</small><span class="sp"></span><button class="sm" id="reload">Refresh</button></h2>
+  <div id="log" class="card" style="padding:0"></div>
+</main>
+
+<dialog id="addDlg"><form method="dialog">
+  <h3>Add user</h3>
+  <div class="f"><label for="uName">User name or e-mail</label><input type="text" id="uName" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+  <div class="f"><label for="uPass">Password</label><input type="password" id="uPass" autocomplete="new-password"><div class="hint">At least 10 characters. They can change it after signing in.</div></div>
+  <div class="f"><label for="uRole">Role</label><select id="uRole"><option value="viewer">Viewer</option><option value="editor">Editor</option><option value="admin">Admin</option></select></div>
+  <div class="err f" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Add user</button></div>
+</form></dialog>
+
+<dialog id="passDlg"><form method="dialog">
+  <h3 id="pTitle"></h3>
+  <div class="f"><label for="pNew">New password</label><input type="password" id="pNew" autocomplete="new-password"><div class="hint">They are signed out everywhere.</div></div>
+  <div class="err f" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Set password</button></div>
+</form></dialog>
+
+<dialog id="del"><form method="dialog">
+  <h3 id="dTitle"></h3><p class="hint" style="font-size:13px">They are signed out at once. Their entries in the activity log stay.</p>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
+</form></dialog>
+
+<script src="common.js"></script>
+<script>
+async function refresh() {
+  let us, log;
+  try { [us, log] = await Promise.all([call('/api/users'), call('/api/audit')]); showErr(); } catch (e) { showErr(e); return; }
+  const me = (await account).user, t = el('table');
+  us.forEach(u => {
+    const tr = el('tr'), role = el('td'), act = el('td'), s = el('select');
+    s.setAttribute('aria-label', 'Role of ' + u.name);
+    ['viewer', 'editor', 'admin'].forEach(r => { const o = el('option', null, r[0].toUpperCase() + r.slice(1)); o.value = r; s.append(o); });
+    s.value = u.role;
+    s.onchange = async () => { let err; try { await call('/api/users/role', { name: u.name, role: s.value }); } catch (e) { err = e; } await refresh(); if (err) showErr(err); };
+    role.append(s);
+    if (u.name !== me) act.append(btn('Set password', '', () => {
+      $('pTitle').textContent = `New password for ${u.name}`; $('pNew').value = '';
+      dialog('passDlg', () => call('/api/users/password', { name: u.name, password: $('pNew').value }));
+    }), ' ', btn('Remove', '', () => {
+      $('dTitle').textContent = `Remove ${u.name}?`;
+      dialog('del', () => call('/api/users/delete', { name: u.name }));
+    }));
+    tr.append(el('td', null, u.name + (u.name === me ? ' (you)' : '')), role, el('td', 'det', 'since ' + new Date(u.created).toLocaleDateString([], { dateStyle: 'medium' })), act);
+    t.append(tr);
+  });
+  $('users').replaceChildren(t);
+
+  const l = el('table'), h = el('tr'); ['When', 'Who', 'What', 'Details'].forEach(x => h.append(el('th', null, x))); l.append(h);
+  log.forEach(e => {
+    const tr = el('tr'), who = el('td', null, e.user || '–'), d = el('td', null, e.detail || '');
+    who.append(el('div', 'det', e.addr));
+    if (e.error) d.append(el('div', 'bad', e.error));
+    tr.append(el('td', 'det', new Date(e.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' })), who, el('td', null, e.action), d);
+    l.append(tr);
+  });
+  $('log').replaceChildren(log.length ? l : el('div', 'empty', 'Nothing yet.'));
+}
+$('add').onclick = () => {
+  $('uName').value = $('uPass').value = ''; $('uRole').value = 'viewer';
+  dialog('addDlg', () => call('/api/users/add', { name: $('uName').value.trim(), password: $('uPass').value, role: $('uRole').value }));
+};
+$('reload').onclick = refresh;
+refresh();
+</script>
+</body>
+</html>

@@ -83,6 +83,10 @@ func monitorRoutes(mux *http.ServeMux, p *pools) {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 			defer cancel()
+			if err := checkConn(ctx, in.Conn); err != nil { // before the shared pools
+				fail(w, err)
+				return
+			}
 			db, err := p.get(ctx, in.Conn)
 			if err != nil {
 				fail(w, err)

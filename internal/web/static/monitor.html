@@ -164,7 +164,7 @@ function draw() {
     const who = td(s.user); if (s.app) who.append(el('div', 'det', s.app)); if (s.client) who.append(el('div', 'det', s.client));
     const st = td(s.state || 'hidden'); if (s.wait && !s.blocked_by.length) st.append(el('div', 'det', s.wait));
     const act = el('td', 'nw'); act.style.textAlign = 'right';
-    const c = btn('Cancel', '', () => stop(s, false)), k = btn('End', '', () => stop(s, true)); c.dataset.k = 'c' + s.pid; k.dataset.k = 'k' + s.pid;
+    const c = btn('Cancel', 'for-editor', () => stop(s, false)), k = btn('End', 'for-editor', () => stop(s, true)); c.dataset.k = 'c' + s.pid; k.dataset.k = 'k' + s.pid;
     if (s.state === 'active') act.append(c, ' '); act.append(k);
     return tr([n(s.pid), who, td(s.database), st, n(dur(s.query_secs)), n(s.xact_secs ? dur(s.xact_secs) : '–'), sqlCell('p' + s.pid + s.query, s.query, ...tags), act], s.blocked_by.length ? 'hit' : '');
   }), 'Nothing is running right now.');

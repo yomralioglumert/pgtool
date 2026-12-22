@@ -1,0 +1,7 @@
+apiVersion: v2
+name: pgtool
+description: Self-hosted PostgreSQL tool for diff, sync, backups, migrations, queries and monitoring
+type: application
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://github.com/yomralioglumert/pgtool

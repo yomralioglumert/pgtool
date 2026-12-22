@@ -16,7 +16,7 @@ td{overflow-wrap:anywhere}
 <header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html" class="on">Connections</a></nav></header>
 <main>
   <div id="err" class="err" role="alert" hidden></div>
-  <h2 style="margin-top:4px">Connections<span class="sp"></span><button class="primary sm" id="add">Add connection</button></h2>
+  <h2 style="margin-top:4px">Connections<span class="sp"></span><button class="primary sm for-admin" id="add">Add connection</button></h2>
   <p class="note" id="where"></p>
   <div id="list" class="card" style="padding:0"></div>
 </main>
@@ -57,14 +57,14 @@ let list = [], extra = {};
 async function refresh() {
   let r; try { r = await call('/api/connections'); showErr(); } catch (e) { showErr(e); return; }
   list = r.connections;
-  $('where').textContent = r.plain_secrets ? 'No system keychain is in use on this computer. Passwords are stored as plain text in the config file, readable only by you.'
+  $('where').textContent = r.encrypted ? 'Passwords are stored encrypted on the server. Admins manage connections, everyone else uses them by name.' : r.plain_secrets ? 'No system keychain is in use on this computer. Passwords are stored as plain text in the config file, readable only by you.'
     : 'Passwords are kept in the system keychain. Use a connection on any page, or as @name on the command line.';
   const box = $('list'); box.replaceChildren();
   if (!list.length) { box.append(el('div', 'empty', 'No connections yet.')); return; }
   const t = el('table');
   list.forEach(c => {
     const tr = el('tr'), td = el('td'), p = c.params;
-    td.append(btn('Edit', '', () => edit(c)), ' ', btn('Remove', '', () => {
+    td.append(btn('Edit', 'for-admin', () => edit(c)), ' ', btn('Remove', 'for-admin', () => {
       $('dTitle').textContent = `Remove connection ${c.name}?`;
       dialog('del', () => call('/api/connections/delete', { name: c.name }));
     }));

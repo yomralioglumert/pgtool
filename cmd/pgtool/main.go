@@ -41,6 +41,7 @@ Usage:
   pgtool backup  add|remove|run|list|verify  back up databases
   pgtool restore JOB [FILE] [flags]          restore a backup
   pgtool serve [--addr 127.0.0.1:8080]       start the web UI and the backup scheduler
+  pgtool user    add|list|role|password|remove   accounts for the web UI
   pgtool version
 
 Every connection string can be a saved connection: @name or @name/database.
@@ -92,6 +93,8 @@ func main() {
 		err = cmdRestore(ctx, os.Args[2:])
 	case "serve":
 		err = cmdServe(ctx, os.Args[2:])
+	case "user":
+		err = cmdUser(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("pgtool", version)
 	case "help", "-h", "--help":
@@ -203,10 +206,11 @@ func confirm(q string) bool {
 
 func cmdServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address")
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address; other computers can reach it with e.g. 0.0.0.0:8080")
+	login := fs.Bool("login", false, "ask people to sign in with user accounts (always on when other computers can reach the address and PGTOOL_PASSWORD is not set)")
 	fs.Parse(args)
 	log := func(s string) { fmt.Fprintln(os.Stderr, time.Now().Format("2006-01-02 15:04:05"), s) }
-	return web.Serve(ctx, *addr, os.Getenv("PGTOOL_PASSWORD"), log)
+	return web.Serve(ctx, *addr, os.Getenv("PGTOOL_PASSWORD"), *login, log)
 }
 
 func hasDiff(r *engine.Report) bool {

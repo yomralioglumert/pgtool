@@ -17,9 +17,12 @@ const (
 	refPrefix = "keychain:"
 )
 
-// Secret returns the value behind a secret field: a keychain entry, a ${ENV}
-// reference or the text itself.
+// Secret returns the value behind a secret field: a keychain entry, an
+// encrypted value, a ${ENV} reference or the text itself.
 func Secret(s string) (string, error) {
+	if strings.HasPrefix(s, encPrefix) {
+		return decrypt(s)
+	}
 	id, ok := strings.CutPrefix(s, refPrefix)
 	if !ok {
 		return Expand(s)
@@ -70,7 +73,7 @@ func (c *Config) keychainRefs() map[string]bool {
 }
 
 func plain(s string) bool {
-	return s != "" && !strings.HasPrefix(s, refPrefix) && !envRe.MatchString(s)
+	return s != "" && !strings.HasPrefix(s, refPrefix) && !strings.HasPrefix(s, encPrefix) && !envRe.MatchString(s)
 }
 
 // PlainSecrets counts the secrets that are stored as text in the config file.
@@ -83,8 +86,8 @@ func (c *Config) PlainSecrets() (n int) {
 	return n
 }
 
-// storeSecrets moves plain text secrets to the keychain and returns the new
-// references. Every value gets a fresh entry, so a config that could not be
+// storeSecrets encrypts plain text secrets when PGTOOL_SECRET_KEY is set.
+// Otherwise it moves them to the keychain and returns the new references. Every value gets a fresh entry, so a config that could not be
 // saved never leaves the old file pointing at a changed secret.
 func (c *Config) storeSecrets() (added []string, err error) {
 	for n, b := range c.Backups {
@@ -100,6 +103,17 @@ func (c *Config) storeSecrets() (added []string, err error) {
 			b.URL, b.Password = ci.String(), pw
 			c.Backups[n] = b
 		}
+	}
+	if Encrypted() {
+		c.eachSecret(func(_ string, s *string) {
+			if err == nil && plain(*s) {
+				var v string
+				if v, err = encrypt(*s); err == nil {
+					*s = v
+				}
+			}
+		})
+		return nil, err
 	}
 	if os.Getenv("PGTOOL_KEYCHAIN") == "off" {
 		return nil, nil
