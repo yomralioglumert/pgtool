@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -40,6 +41,20 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("connect %s: %w", Redact(url), err)
 	}
 	return pool, nil
+}
+
+// Probe connects once and returns the server version, such as "16.4".
+func Probe(ctx context.Context, conn string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	pool, err := Connect(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	defer pool.Close()
+	var v string
+	err = pool.QueryRow(ctx, "SELECT split_part(current_setting('server_version'), ' ', 1)").Scan(&v)
+	return v, err
 }
 
 // Ident quotes a possibly schema-qualified identifier.

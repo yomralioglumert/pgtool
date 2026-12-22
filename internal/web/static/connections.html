@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · connections</title>
+<link rel="stylesheet" href="style.css">
+<style>
+td:last-child{text-align:right;white-space:nowrap}
+td{overflow-wrap:anywhere}
+.hp{display:grid;grid-template-columns:1fr 110px;gap:12px}
+.res{font-size:13px;margin-bottom:12px;color:var(--mute);overflow-wrap:anywhere}.res.ok{color:var(--add)}.res.bad{color:var(--del)}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="connections.html" class="on">Connections</a></nav></header>
+<main>
+  <div id="err" class="err" role="alert" hidden></div>
+  <h2 style="margin-top:4px">Connections<span class="sp"></span><button class="primary sm" id="add">Add connection</button></h2>
+  <p class="note" id="where"></p>
+  <div id="list" class="card" style="padding:0"></div>
+</main>
+
+<dialog id="dlg"><form method="dialog">
+  <h3>Connection</h3>
+  <div class="f"><label for="cName">Name</label><input type="text" id="cName" placeholder="production" autocomplete="off"></div>
+  <div class="hp f">
+    <div><label for="cHost">Host</label><input type="text" id="cHost" autocomplete="off"></div>
+    <div><label for="cPort">Port</label><input type="text" inputmode="numeric" id="cPort" placeholder="5432"></div>
+  </div>
+  <div class="hint f">You can paste a whole postgres:// string into Host.</div>
+  <div class="f"><label for="cDb">Database</label><input type="text" id="cDb" autocomplete="off"></div>
+  <div class="two f">
+    <div><label for="cUser">User</label><input type="text" id="cUser" autocomplete="off"></div>
+    <div><label for="cPass">Password</label><input type="password" id="cPass" autocomplete="new-password"></div>
+  </div>
+  <div class="f"><label for="cSsl">SSL</label><select id="cSsl">
+    <option value="">Default (use it when offered)</option><option value="disable">Off</option><option value="require">Required</option>
+    <option value="verify-ca">Required, check certificate</option><option value="verify-full">Required, check certificate and host</option></select></div>
+  <div class="hint f" id="extra" hidden></div>
+  <div class="res" id="res" role="status" hidden></div>
+  <div class="err f" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button type="button" id="test">Test</button><button class="primary">Save connection</button></div>
+</form></dialog>
+
+<dialog id="del"><form method="dialog">
+  <h3 id="dTitle"></h3><p class="hint" style="font-size:13px">The saved password is removed too. The database is not touched.</p>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
+</form></dialog>
+
+<script src="common.js"></script>
+<script>
+const fields = { cHost: 'host', cPort: 'port', cDb: 'dbname', cUser: 'user', cSsl: 'sslmode' };
+let list = [], extra = {};
+
+async function refresh() {
+  let r; try { r = await call('/api/connections'); showErr(); } catch (e) { showErr(e); return; }
+  list = r.connections;
+  $('where').textContent = r.plain_secrets ? 'No system keychain is in use on this computer. Passwords are stored as plain text in the config file, readable only by you.'
+    : 'Passwords are kept in the system keychain. Use a connection on any page, or as @name on the command line.';
+  const box = $('list'); box.replaceChildren();
+  if (!list.length) { box.append(el('div', 'empty', 'No connections yet.')); return; }
+  const t = el('table');
+  list.forEach(c => {
+    const tr = el('tr'), td = el('td'), p = c.params;
+    td.append(btn('Edit', '', () => edit(c)), ' ', btn('Remove', '', () => {
+      $('dTitle').textContent = `Remove connection ${c.name}?`;
+      dialog('del', () => call('/api/connections/delete', { name: c.name }));
+    }));
+    tr.append(el('td', null, c.name), el('td', 'det', `${p.user || ''}@${p.host}${p.port ? ':' + p.port : ''}/${p.dbname || ''}`), td);
+    t.append(tr);
+  });
+  box.append(t);
+}
+
+function fill(params) {
+  extra = { ...params }; delete extra.password;
+  for (const [id, k] of Object.entries(fields)) { $(id).value = params[k] || ''; delete extra[k]; }
+  if ($('cSsl').selectedIndex < 0) { $('cSsl').value = ''; extra.sslmode = params.sslmode; }
+  const names = Object.keys(extra);
+  $('extra').hidden = !names.length; $('extra').textContent = 'Also kept: ' + names.map(k => `${k}=${extra[k]}`).join(', ');
+}
+function input() {
+  const params = { ...extra };
+  for (const [id, k] of Object.entries(fields)) { const v = $(id).value.trim(); if (v) params[k] = v; }
+  return { name: $('cName').value.trim(), params, password: $('cPass').value };
+}
+function edit(c) {
+  $('cName').value = c ? c.name : ''; $('cName').readOnly = !!c;
+  fill(c ? c.params : {});
+  $('cPass').value = ''; $('cPass').placeholder = c && c.has_password ? 'unchanged' : '';
+  $('res').hidden = true;
+  dialog('dlg', () => {
+    const v = input();
+    if (!c && list.some(x => x.name === v.name)) throw new Error('A connection with this name already exists');
+    return call('/api/connections/save', v);
+  });
+}
+$('add').onclick = () => edit();
+$('cHost').addEventListener('paste', async e => {
+  const url = e.clipboardData.getData('text').trim();
+  if (!/^postgres(ql)?:\/\//.test(url)) return;
+  e.preventDefault();
+  try { const p = await call('/api/connections/parse', { url }); fill(p); if (p.password) $('cPass').value = p.password; $('res').hidden = true; }
+  catch (x) { result('bad', x.message); }
+});
+function result(cls, text) { $('res').hidden = false; $('res').className = 'res ' + cls; $('res').textContent = text; }
+$('test').onclick = async () => {
+  $('test').disabled = true; result('', 'Connecting…');
+  try { result('ok', 'Connected to PostgreSQL ' + (await call('/api/connections/test', input())).version); } catch (x) { result('bad', x.message); }
+  $('test').disabled = false;
+};
+refresh();
+</script>
+</body>
+</html>

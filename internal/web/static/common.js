@@ -1,0 +1,62 @@
+// Helpers shared by all pages.
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const btn = (text, cls, fn) => { const b = el('button', 'sm ' + (cls || ''), text); b.addEventListener('click', fn); return b; };
+
+async function call(url, body) {
+  const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const text = await r.text();
+  let j; try { j = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function showErr(e) { $('err').hidden = !e; $('err').textContent = e ? e.message : ''; }
+
+// dialog opens a form; it stays open and shows the error when send fails.
+function dialog(id, send) {
+  const d = $(id), form = d.querySelector('form'), err = d.querySelector('.err'), ok = form.querySelector('.actions button:last-child');
+  err.hidden = true; ok.disabled = false;
+  form.onsubmit = async e => {
+    e.preventDefault(); ok.disabled = true; err.hidden = true;
+    try { await send(); d.close(); refresh(); } catch (x) { err.textContent = x.message; err.hidden = false; }
+    ok.disabled = false;
+  };
+  d.querySelector('.cancel').onclick = () => d.close();
+  d.showModal();
+}
+
+const connections = call('/api/connections').then(r => r.connections, () => []);
+
+// picker puts a list of saved connections over a connection string input. The
+// input stays the source of truth and holds "@name" when one is picked. The
+// returned function redraws the list after the input was changed by code; its
+// argument is the label for an empty input, when empty has a meaning.
+function picker(input) {
+  const sel = el('select', 'pick'); sel.setAttribute('aria-label', 'Saved connection');
+  input.before(sel);
+  let empty = '';
+  const show = () => {
+    const custom = sel.value === 'custom';
+    input.hidden = !custom; sel.classList.toggle('on', !custom);
+  };
+  const draw = async label => {
+    if (label !== undefined) empty = label;
+    const list = await connections;
+    const opt = (v, t) => { const o = el('option', null, t); o.value = v; return o; };
+    sel.replaceChildren(...(empty ? [opt('', empty)] : []), ...list.map(c => opt('@' + c.name, c.name)), opt('custom', 'Connection string…'));
+    const v = input.value.trim();
+    sel.value = v || empty ? v : list.length ? '@' + list[0].name : 'custom';
+    if (sel.selectedIndex < 0) sel.value = 'custom'; // a URL, or @name/database
+    if (sel.value !== 'custom') input.value = sel.value;
+    sel.hidden = !list.length && !empty;
+    show();
+  };
+  sel.addEventListener('change', () => {
+    input.value = sel.value === 'custom' ? '' : sel.value;
+    show();
+    if (sel.value === 'custom') input.focus();
+    input.dispatchEvent(new Event('change'));
+  });
+  draw();
+  return draw;
+}

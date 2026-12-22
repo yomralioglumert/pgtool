@@ -87,6 +87,7 @@ func cmdStorage(ctx context.Context, args []string) error {
 			return err
 		}
 		fmt.Println(green("Storage " + pos[0] + " saved."))
+		notePlain()
 		return nil
 	case "list":
 		c, err := config.Load()
@@ -126,7 +127,7 @@ func cmdBackup(ctx context.Context, args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("backup add", flag.ExitOnError)
 		var b config.Backup
-		fs.StringVar(&b.URL, "url", "", "connection string of the database")
+		fs.StringVar(&b.URL, "url", "", "connection string, @name or @name/database")
 		fs.StringVar(&b.Storage, "storage", "", "storage name")
 		fs.StringVar(&b.Schedule, "schedule", "", `cron schedule in local time, e.g. "0 3 * * *" or @daily (runs inside pgtool serve)`)
 		fs.StringVar(&b.Passphrase, "passphrase", "", "encrypt backups with this passphrase; without it they cannot be restored")
@@ -141,11 +142,13 @@ func cmdBackup(ctx context.Context, args []string) error {
 				return fmt.Errorf("backup %s already exists, remove it first", pos[0])
 			}
 			c.Backups[pos[0]] = b
-			return backup.CheckConn(b.URL)
+			_, err := c.Conn(b.URL)
+			return err
 		}); err != nil {
 			return err
 		}
 		fmt.Println(green("Backup job " + pos[0] + " saved."))
+		notePlain()
 		return nil
 	case "remove":
 		if len(args) != 1 {
@@ -216,7 +219,7 @@ func cmdBackup(ctx context.Context, args []string) error {
 			if sch == "" {
 				sch = "manual"
 			}
-			fmt.Printf("%s  %s\n", bold(n), dim(backup.RedactConn(b.URL)+" → "+b.Storage+", "+sch))
+			fmt.Printf("%s  %s\n", bold(n), dim(c.Display(b.URL)+" → "+b.Storage+", "+sch))
 			for _, f := range files {
 				fmt.Printf("  %s  %10s  %s\n", f.Time.Local().Format("2006-01-02 15:04:05"), backup.Size(f.Size), f.Name)
 			}
@@ -247,7 +250,7 @@ func cmdRestore(ctx context.Context, args []string) error {
 	var o backup.RestoreOptions
 	fs.StringVar(&o.NewDB, "new-db", "", "create this database and restore into it")
 	fs.BoolVar(&o.Overwrite, "overwrite", false, "replace the objects in the existing database")
-	fs.StringVar(&o.To, "to", "", "restore to this connection string instead of the job's own")
+	fs.StringVar(&o.To, "to", "", "restore to this connection string or @name instead of the job's own")
 	fs.BoolVar(&o.NoOwner, "no-owner", false, "skip ownership and grants")
 	fs.IntVar(&o.Jobs, "jobs", 1, "parallel jobs; with more than 1 a failed restore is not rolled back")
 	fs.StringVar(&o.Passphrase, "passphrase", "", "passphrase, when it is not the job's current one")

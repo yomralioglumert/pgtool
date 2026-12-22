@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yomralioglumert/pgtool/internal/config"
+	"github.com/yomralioglumert/pgtool/internal/pg"
 )
 
 func query(t *testing.T, conn, sql string) (out string) {
@@ -52,11 +53,11 @@ func TestBackupRestore(t *testing.T) {
 	drop()
 	t.Cleanup(drop)
 	query(t, url, "CREATE DATABASE "+srcDB)
-	ci, err := parseConninfo(url)
+	ci, err := pg.ParseConninfo(url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, dst := ci.with("dbname", srcDB).String(), ci.with("dbname", newDB).String()
+	src, dst := ci.With("dbname", srcDB).String(), ci.With("dbname", newDB).String()
 	query(t, src, `CREATE TABLE a (id int PRIMARY KEY, v text);
 		CREATE TABLE b (id serial PRIMARY KEY, a_id int REFERENCES a);
 		INSERT INTO a SELECT g, md5(g::text) FROM generate_series(1, 20000) g;
@@ -155,7 +156,7 @@ func TestCancelledBackupLeavesNothing(t *testing.T) {
 		t.Skip("PGTOOL_TEST_A not set")
 	}
 	dir := t.TempDir()
-	j := &Job{Name: "job", conf: config.Backup{URL: url}, st: localStorage{dir}}
+	j := &Job{Name: "job", cfg: &config.Config{}, conf: config.Backup{URL: url}, st: localStorage{dir}}
 	query(t, url, "CREATE TABLE IF NOT EXISTS pgtool_test_lock ()")
 	t.Cleanup(func() { query(t, url, "DROP TABLE pgtool_test_lock") })
 	// pg_dump waits for this lock until the timeout kills it.

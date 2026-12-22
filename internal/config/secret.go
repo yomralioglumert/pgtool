@@ -1,0 +1,215 @@
+package config
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+
+	"github.com/yomralioglumert/pgtool/internal/pg"
+	"github.com/zalando/go-keyring"
+)
+
+const (
+	service   = "pgtool"
+	refPrefix = "keychain:"
+)
+
+// Secret returns the value behind a secret field: a keychain entry, a ${ENV}
+// reference or the text itself.
+func Secret(s string) (string, error) {
+	id, ok := strings.CutPrefix(s, refPrefix)
+	if !ok {
+		return Expand(s)
+	}
+	v, err := keyring.Get(service, id)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", fmt.Errorf("the saved password for %s is not in this computer's keychain, enter it again", idName(id))
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s from the keychain: %w", idName(id), err)
+	}
+	return v, nil
+}
+
+func idName(id string) string { return id[:max(0, strings.LastIndexByte(id, '#'))] }
+
+// eachSecret calls fn for every secret field; name is used in the keychain.
+func (c *Config) eachSecret(fn func(name string, s *string)) {
+	for n, v := range c.Connections {
+		fn("connection "+n, &v.Password)
+		c.Connections[n] = v
+	}
+	for n, v := range c.Storages {
+		fn("storage "+n+" access key", &v.AccessKey)
+		fn("storage "+n+" secret key", &v.SecretKey)
+		c.Storages[n] = v
+	}
+	for n, v := range c.Backups {
+		fn("backup "+n+" password", &v.Password)
+		fn("backup "+n+" passphrase", &v.Passphrase)
+		c.Backups[n] = v
+	}
+}
+
+func (c *Config) keychainRefs() map[string]bool {
+	refs := map[string]bool{}
+	c.eachSecret(func(_ string, s *string) {
+		if strings.HasPrefix(*s, refPrefix) {
+			refs[*s] = true
+		}
+	})
+	return refs
+}
+
+func plain(s string) bool {
+	return s != "" && !strings.HasPrefix(s, refPrefix) && !envRe.MatchString(s)
+}
+
+// PlainSecrets counts the secrets that are stored as text in the config file.
+func (c *Config) PlainSecrets() (n int) {
+	c.eachSecret(func(_ string, s *string) {
+		if plain(*s) {
+			n++
+		}
+	})
+	return n
+}
+
+// storeSecrets moves plain text secrets to the keychain and returns the new
+// references. Every value gets a fresh entry, so a config that could not be
+// saved never leaves the old file pointing at a changed secret.
+func (c *Config) storeSecrets() (added []string, err error) {
+	for n, b := range c.Backups {
+		if _, _, ok := profileRef(b.URL); ok || envRe.MatchString(b.URL) {
+			continue
+		}
+		ci, err := pg.ParseConninfo(b.URL)
+		if err != nil {
+			return nil, fmt.Errorf("backup %s: %w", n, err)
+		}
+		if pw := ci["password"]; pw != "" {
+			delete(ci, "password")
+			b.URL, b.Password = ci.String(), pw
+			c.Backups[n] = b
+		}
+	}
+	if os.Getenv("PGTOOL_KEYCHAIN") == "off" {
+		return nil, nil
+	}
+	c.eachSecret(func(name string, s *string) {
+		if err != nil || !plain(*s) {
+			return
+		}
+		id := name + "#" + rand.Text()[:10]
+		if err = keyring.Set(service, id, *s); err == nil {
+			added = append(added, refPrefix+id)
+			var got string
+			if got, err = keyring.Get(service, id); err == nil && got != *s {
+				err = errors.New("the stored value reads back differently")
+			}
+		}
+		if err == nil {
+			*s = refPrefix + id
+		}
+	})
+	if err == nil {
+		return added, nil
+	}
+	if len(added) == 0 && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		// Servers usually have no keychain service. The file is 0600, and
+		// callers tell the user through PlainSecrets.
+		return nil, nil
+	}
+	return added, fmt.Errorf("save to the keychain (PGTOOL_KEYCHAIN=off keeps passwords in the config file instead): %w", err)
+}
+
+// forget removes keychain entries; a leftover entry is harmless.
+func forget(refs []string) {
+	for _, r := range refs {
+		keyring.Delete(service, strings.TrimPrefix(r, refPrefix))
+	}
+}
+
+// profileRef splits "@name" or "@name/database".
+func profileRef(s string) (name, db string, ok bool) {
+	s, ok = strings.CutPrefix(strings.TrimSpace(s), "@")
+	name, db, _ = strings.Cut(s, "/")
+	return name, db, ok
+}
+
+// params resolves a connection string or @profile without touching secrets
+// that a profile keeps in the keychain; pw is the still unresolved password.
+func (c *Config) params(s string) (ci pg.Conninfo, pw string, err error) {
+	name, db, ok := profileRef(s)
+	if !ok {
+		if s, err = Expand(s); err != nil {
+			return nil, "", err
+		}
+		ci, err = pg.ParseConninfo(s)
+		return ci, "", err
+	}
+	p, ok := c.Connections[name]
+	if !ok {
+		return nil, "", fmt.Errorf("unknown connection %q", name)
+	}
+	ci = pg.Conninfo{}
+	for k, v := range p.Params {
+		if ci[k], err = Expand(v); err != nil {
+			return nil, "", err
+		}
+	}
+	if db != "" {
+		ci["dbname"] = db
+	}
+	return ci, p.Password, nil
+}
+
+// Conn resolves a connection string, "@profile" or "@profile/database" to
+// everything needed to connect.
+func (c *Config) Conn(s string) (pg.Conninfo, error) {
+	ci, pw, err := c.params(s)
+	if err != nil || pw == "" {
+		return ci, err
+	}
+	ci["password"], err = Secret(pw)
+	return ci, err
+}
+
+// BackupConn is Conn for a backup job, whose password is kept separately.
+func (c *Config) BackupConn(b Backup) (pg.Conninfo, error) {
+	ci, err := c.Conn(b.URL)
+	if err != nil || b.Password == "" {
+		return ci, err
+	}
+	ci["password"], err = Secret(b.Password)
+	return ci, err
+}
+
+// Display shows a connection without its password and without reading secrets.
+func (c *Config) Display(s string) string {
+	ci, _, err := c.params(s)
+	if err != nil {
+		return "(" + err.Error() + ")"
+	}
+	return ci.Display()
+}
+
+// ResolveConn loads the config only when s names a profile, so plain
+// connection strings work without one.
+func ResolveConn(s string) (string, error) {
+	if _, _, ok := profileRef(s); !ok {
+		return s, nil
+	}
+	c, err := Load()
+	if err != nil {
+		return "", err
+	}
+	ci, err := c.Conn(s)
+	if err != nil {
+		return "", err
+	}
+	return ci.String(), nil
+}

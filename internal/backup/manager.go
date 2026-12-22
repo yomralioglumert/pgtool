@@ -240,22 +240,26 @@ func (m *Manager) round(now time.Time) error {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 			continue
 		}
-		j, err := OpenJob(c, name)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := m.maybeRun(j, sch, now); err != nil {
+		if err := m.maybeRun(c, name, sch, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (m *Manager) maybeRun(j *Job, sch cron.Schedule, now time.Time) error {
+// maybeRun opens the job only when it has to: that reads the keychain.
+func (m *Manager) maybeRun(c *config.Config, name string, sch cron.Schedule, now time.Time) error {
 	m.mu.Lock()
-	st := m.sched[j.Name]
+	st := m.sched[name]
+	due := st != nil && st.due(sch, now)
 	m.mu.Unlock()
+	if st != nil && !due {
+		return nil
+	}
+	j, err := OpenJob(c, name)
+	if err != nil {
+		return err
+	}
 	if st == nil {
 		// First sight of the job: continue from its newest stored backup.
 		ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
@@ -268,13 +272,10 @@ func (m *Manager) maybeRun(j *Job, sch cron.Schedule, now time.Time) error {
 		if len(fs) > 0 && fs[0].Time.Before(now) {
 			st.base = fs[0].Time
 		}
-		m.set(func() { m.sched[j.Name] = st })
-	}
-	m.mu.Lock()
-	due := st.due(sch, now)
-	m.mu.Unlock()
-	if !due {
-		return nil
+		m.set(func() { m.sched[name] = st })
+		if !st.due(sch, now) {
+			return nil
+		}
 	}
 	if err := m.StartBackup(j); err != nil && !errors.Is(err, ErrBusy) {
 		return err
@@ -295,35 +296,4 @@ func CheckStorage(ctx context.Context, s config.Storage) error {
 	defer cancel()
 	_, err = st.List(ctx, "pgtool-check/")
 	return err
-}
-
-// CheckConn validates the form of a connection string without connecting.
-func CheckConn(s string) error {
-	s, err := config.Expand(s)
-	if err != nil {
-		return err
-	}
-	_, err = parseConninfo(s)
-	return err
-}
-
-// RedactConn shows a connection string without its password.
-func RedactConn(s string) string {
-	if config.IsRef(s) {
-		return s
-	}
-	v, err := config.Expand(s)
-	if err != nil {
-		return "(" + err.Error() + ")"
-	}
-	ci, err := parseConninfo(v)
-	if err != nil {
-		return "<invalid connection string>"
-	}
-	delete(ci, "password")
-	host := ci["host"]
-	if p := ci["port"]; p != "" {
-		host += ":" + p
-	}
-	return ci["user"] + "@" + host + "/" + ci["dbname"]
 }

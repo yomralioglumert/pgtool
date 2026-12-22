@@ -7,12 +7,12 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/" class="on">Diff &amp; sync</a><a href="backup.html">Backups</a></nav></header>
+<header><b>pgtool</b><nav><a href="/" class="on">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="connections.html">Connections</a></nav></header>
 <main>
   <div class="conns">
-    <div class="card"><label>A · source (from)</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
+    <div class="card"><label for="from">A · source (from)</label><input type="password" id="from" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
     <button id="swap" title="Swap">⇄</button>
-    <div class="card"><label>B · target (to)</label><input type="password" id="to" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
+    <div class="card"><label for="to">B · target (to)</label><input type="password" id="to" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
   </div>
 
   <div class="opts">
@@ -45,13 +45,15 @@
   <div class="actions" style="justify-content:flex-end"><button id="no">Cancel</button><button class="danger" id="yes">Apply</button></div>
 </dialog>
 
+<script src="common.js"></script>
 <script>
-const $ = id => document.getElementById(id);
-const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 let mode = 'one-way', last = null;
 
 const store = ['from','to','include','exclude'];
 store.forEach(k => { const v = sessionStorage.getItem('pgtool.'+k); if (v) $(k).value = v; });
+const pickFrom = picker($('from')), pickTo = picker($('to'));
+// A plan is only valid for the databases it was made for.
+['from', 'to'].forEach(k => ['input', 'change'].forEach(e => $(k).addEventListener(e, () => $('sync').disabled = true)));
 
 $('mode').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -60,7 +62,7 @@ $('mode').addEventListener('click', e => {
   document.querySelectorAll('.ow').forEach(x => x.style.display = mode === 'one-way' ? '' : 'none');
   $('sync').disabled = true;
 });
-$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; $('sync').disabled = true; });
+$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; pickFrom(); pickTo(); $('sync').disabled = true; });
 $('show').addEventListener('change', e => { $('from').type = $('to').type = e.target.checked ? 'text' : 'password'; });
 $('conflict').addEventListener('change', e => { $('newer').style.display = e.target.value === 'newer' ? '' : 'none'; });
 
