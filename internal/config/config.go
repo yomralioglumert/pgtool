@@ -8,18 +8,24 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sync"
 
 	"github.com/robfig/cron/v3"
+	"github.com/yomralioglumert/pgtool/internal/pg"
 )
 
 type Config struct {
 	Connections map[string]Connection `json:"connections"`
 	Storages    map[string]Storage    `json:"storages"`
 	Backups     map[string]Backup     `json:"backups"`
+	Channels    map[string]Channel    `json:"channels"`
+	Checks      map[string]Check      `json:"checks"`
 	MaskKey     string                `json:"mask_key,omitempty"`
 }
 
@@ -52,6 +58,23 @@ type Backup struct {
 	Passphrase string `json:"passphrase,omitempty"`
 	KeepLast   int    `json:"keep_last,omitempty"`
 	KeepDays   int    `json:"keep_days,omitempty"`
+}
+
+// Channel is a place that messages are sent to.
+type Channel struct {
+	Type   string `json:"type"`             // slack | email
+	Secret string `json:"secret,omitempty"` // webhook address, or SMTP password
+	SMTP   string `json:"smtp,omitempty"`   // host:port
+	User   string `json:"user,omitempty"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"` // comma separated
+}
+
+// Check is a database whose health is looked at on a schedule.
+type Check struct {
+	Conn     string   `json:"conn"`               // @name or @name/database
+	Schedule string   `json:"schedule,omitempty"` // like Backup.Schedule
+	Notify   []string `json:"notify,omitempty"`   // channel names
 }
 
 // Path returns the config file location: PGTOOL_CONFIG or the user config dir.
@@ -90,6 +113,12 @@ func Load() (*Config, error) {
 	}
 	if c.Backups == nil {
 		c.Backups = map[string]Backup{}
+	}
+	if c.Channels == nil {
+		c.Channels = map[string]Channel{}
+	}
+	if c.Checks == nil {
+		c.Checks = map[string]Check{}
 	}
 	return c, nil
 }
@@ -206,6 +235,61 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("backup %s: schedule: %w", name, err)
 			}
 		}
+	}
+	for name, ch := range c.Channels {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("channel name %q: use letters, digits, - and _", name)
+		}
+		if err := ch.validate(); err != nil {
+			return fmt.Errorf("channel %s: %w", name, err)
+		}
+	}
+	for name, k := range c.Checks {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("health check name %q: use letters, digits, - and _", name)
+		}
+		p, _, ok := profileRef(k.Conn)
+		if _, exists := c.Connections[p]; !ok || !exists {
+			return fmt.Errorf("health check %s needs a saved connection, got %q", name, pg.Redact(k.Conn))
+		}
+		for _, n := range k.Notify {
+			if _, ok := c.Channels[n]; !ok {
+				return fmt.Errorf("health check %s uses channel %q, which would not exist", name, n)
+			}
+		}
+		if k.Schedule != "" {
+			if _, err := cron.ParseStandard(k.Schedule); err != nil {
+				return fmt.Errorf("health check %s: schedule: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+func (ch Channel) validate() error {
+	switch ch.Type {
+	case "slack":
+		if ch.Secret == "" {
+			return errors.New("the webhook address is required")
+		}
+		if u, err := url.Parse(ch.Secret); plain(ch.Secret) && (err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "") {
+			return errors.New("the webhook address must start with https://")
+		}
+	case "email":
+		if _, _, err := net.SplitHostPort(ch.SMTP); err != nil {
+			return errors.New("the mail server must be host:port, e.g. smtp.example.com:587")
+		}
+		if _, err := mail.ParseAddress(ch.From); err != nil {
+			return errors.New("the sender is not a valid e-mail address")
+		}
+		if _, err := mail.ParseAddressList(ch.To); err != nil {
+			return errors.New("the recipients are not valid e-mail addresses")
+		}
+		if ch.User != "" && ch.Secret == "" {
+			return errors.New("the password is required")
+		}
+	default:
+		return fmt.Errorf("type must be slack or email, got %q", ch.Type)
 	}
 	return nil
 }

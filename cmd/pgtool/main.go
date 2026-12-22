@@ -32,6 +32,9 @@ Usage:
   pgtool mask  --from URL                    suggest rules to anonymize personal data in diff/sync
   pgtool query --conn @NAME "SQL"            run SQL, read only unless --write
   pgtool monitor --conn @NAME [--watch 2s]   activity, locks, slow queries, sizes and bloat
+  pgtool health --conn @NAME                 unused or duplicate indexes, foreign keys without index, vacuum
+  pgtool health add|list|remove|run          check on a schedule and send a message when something changes
+  pgtool notify add|list|test|remove         Slack and e-mail channels for those messages
   pgtool migrate new|status|up|down|mark     versioned schema changes as SQL files
   pgtool conn    add|list|test|remove        saved connections, passwords in the system keychain
   pgtool storage add|list|remove             where backups are kept (local disk, S3, R2)
@@ -45,6 +48,7 @@ Every connection string can be a saved connection: @name or @name/database.
 Run "pgtool <command> -h" for the flags of a command.
 
 Exit codes for diff: 0 no differences, 1 differences found, 2 error.
+Exit codes for health --conn: 0 no problems, 1 problems found, 2 error.
 `
 
 type multi []string
@@ -70,6 +74,10 @@ func main() {
 		err = cmdQuery(ctx, os.Args[2:])
 	case "monitor":
 		err = cmdMonitor(ctx, os.Args[2:])
+	case "health":
+		code, err = cmdHealth(ctx, os.Args[2:])
+	case "notify":
+		err = cmdNotify(ctx, os.Args[2:])
 	case "migrate":
 		err = cmdMigrate(ctx, os.Args[2:])
 	case "mask":

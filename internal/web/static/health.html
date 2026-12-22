@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · health</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.src{display:flex;gap:12px;align-items:end}.src>div{flex:1;max-width:460px}
+.item{padding:11px 14px;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.item .t{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.item b{font-weight:600;overflow-wrap:anywhere}
+.kind{font-size:12px;color:var(--mod)}.crit .kind{color:var(--del)}
+.item .d{color:var(--mute);font-size:13px;margin-top:3px;overflow-wrap:anywhere}
+.fix{display:flex;gap:8px;align-items:center;margin-top:7px}.fix code{flex:1;min-width:0;background:#0c0e12;border-radius:6px;padding:6px 10px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+.job{margin-bottom:12px}.job.hasf{padding-bottom:0}
+.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.top b{font-size:15px}.top .sp{flex:1}
+.meta{color:var(--mute);font-size:13px;margin-top:4px;overflow-wrap:anywhere}
+.op{margin-top:8px;font-size:13px;overflow-wrap:anywhere}.op.ok{color:var(--add)}.op.warn{color:var(--mod)}.op.bad{color:var(--del)}
+.sub{margin:12px -14px 0;border-top:1px solid var(--line)}
+.ok{color:var(--add)}
+.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)}.check input{margin-top:3px}
+#channels td{overflow-wrap:anywhere}#channels td:last-child{text-align:right}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html" class="on">Health</a><a href="connections.html">Connections</a></nav></header>
+<main>
+  <div class="src"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><button class="primary" id="look">Check now</button></div>
+  <div id="err" class="err" role="alert" hidden></div>
+  <div id="out" role="status"></div>
+  <h2>Scheduled checks<span class="sp"></span><button class="sm" id="addCheck">Add check</button></h2>
+  <div id="checks"></div>
+  <h2>Channels<span class="sp"></span><button class="sm" id="addChannel">Add channel</button></h2>
+  <div id="channels" class="card" style="padding:0"></div>
+</main>
+
+<dialog id="ckDlg"><form method="dialog">
+  <h3>Scheduled check</h3>
+  <div class="f"><label for="kName">Name</label><input type="text" id="kName" placeholder="production" autocomplete="off"></div>
+  <div class="f"><label for="kConn">Database</label><select id="kConn"></select></div>
+  <div class="f"><label for="kSched">Schedule</label><select id="kSched">
+    <option value="0 9 * * *">Every day, 09:00</option><option value="0 * * * *">Every hour</option><option value="0 9 * * 1">Every Monday, 09:00</option><option value="">Manual only</option><option value="custom">Custom cron…</option></select>
+    <input type="text" id="kCron" placeholder="30 9 * * 1-5" aria-label="Cron expression" style="margin-top:6px"></div>
+  <div class="f"><label>Send messages to</label><div id="kNotify"></div><div class="hint">Only when a problem is new or solved, not on every run.</div></div>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save check</button></div>
+</form></dialog>
+
+<dialog id="chDlg"><form method="dialog">
+  <h3>Channel</h3>
+  <div class="f"><label for="cName">Name</label><input type="text" id="cName" placeholder="team-slack" autocomplete="off"></div>
+  <div class="f"><label for="cType">Type</label><select id="cType"><option value="slack">Slack</option><option value="email">E-mail</option></select></div>
+  <div class="f slack"><label for="cHook">Webhook URL</label><input type="password" id="cHook" autocomplete="off" placeholder="https://hooks.slack.com/services/…"><div class="hint" id="cHookHint"></div></div>
+  <div class="email">
+    <div class="f"><label for="cSmtp">Mail server</label><input type="text" id="cSmtp" placeholder="smtp.example.com:587"></div>
+    <div class="two f"><div><label for="cFrom">From</label><input type="text" id="cFrom" placeholder="pgtool@example.com"></div><div><label for="cTo">To</label><input type="text" id="cTo" placeholder="you@example.com"></div></div>
+    <div class="two f"><div><label for="cUser">User</label><input type="text" id="cUser" autocomplete="off"></div><div><label for="cPass">Password</label><input type="password" id="cPass" autocomplete="new-password"></div></div>
+    <div class="hint f" id="cPassHint">Leave the password empty to keep the saved one.</div>
+  </div>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Save channel</button></div>
+</form></dialog>
+
+<dialog id="delDlg"><form method="dialog">
+  <h3 id="dTitle"></h3>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
+</form></dialog>
+
+<script src="common.js"></script>
+<script>
+const conn = $('conn'), when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const api = (path, body) => call('/api/health/' + path, body), plural = n => n === 1 ? '1 problem' : `${n} problems`;
+let state = { checks: [], channels: [] }, timer;
+const open = new Set(), running = new Set(), tested = {};
+conn.value = sessionStorage.getItem('pgtool.h.conn') || '';
+
+function findings(rep) {
+  const box = document.createDocumentFragment();
+  rep.findings.forEach(f => {
+    const it = el('div', 'item' + (f.critical ? ' crit' : '')), t = el('div', 't');
+    t.append(el('b', null, f.object), el('span', 'kind', (f.critical ? '⚠ critical: ' : '') + f.kind));
+    it.append(t, el('div', 'd', f.detail));
+    if (f.fix) {
+      const x = el('div', 'fix'), b = btn('Copy', '', async () => { try { await navigator.clipboard.writeText(f.fix); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(x.firstChild); } });
+      x.append(el('code', null, f.fix), b); it.append(x);
+    }
+    box.append(it);
+  });
+  (rep.notes || []).forEach(n => { const it = el('div', 'item'); it.append(el('div', 'd', n)); box.append(it); });
+  return box;
+}
+
+$('look').onclick = async () => {
+  sessionStorage.setItem('pgtool.h.conn', conn.value.trim()); $('look').disabled = true; showErr(); $('out').replaceChildren(el('p', 'note', 'Checking…'));
+  try {
+    const rep = await api('check', { conn: conn.value.trim() }), n = rep.findings.length, box = el('div', 'card'); box.style.padding = '0';
+    box.append(findings(rep));
+    $('out').replaceChildren(el('h2', n ? '' : 'ok', n ? plural(n) : '✓ No problems found'), ...(box.childNodes.length ? [box] : []));
+  } catch (e) { $('out').replaceChildren(); showErr(e); }
+  $('look').disabled = false;
+};
+conn.addEventListener('change', () => { $('out').replaceChildren(); showErr(); });
+
+async function refresh() {
+  clearTimeout(timer);
+  try { state = await api('state'); render(); } catch (e) { showErr(e); }
+  timer = setTimeout(() => document.hidden ? 0 : refresh(), 30000);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+
+function render() {
+  $('checks').replaceChildren(...state.checks.map(card));
+  if (!state.checks.length) $('checks').append(el('div', 'card empty', 'None yet. Add one to hear about new problems without looking here.'));
+  const box = $('channels'); box.replaceChildren();
+  if (!state.channels.length) box.append(el('div', 'empty', 'No channels yet. Add Slack or e-mail to receive messages.'));
+  else {
+    const t = el('table');
+    state.channels.forEach(c => {
+      const tr = el('tr'), td = el('td'), info = el('td', 'det', c.type === 'email' ? c.to : ''), msg = tested[c.name];
+      if (msg) info.append(el('div', msg === 'Test message sent.' ? 'ok' : 'remove', msg));
+      const test = btn('Send test', '', async () => { test.disabled = true; try { await api('channel/test', { name: c.name }); tested[c.name] = 'Test message sent.'; } catch (e) { tested[c.name] = e.message; } render(); });
+      td.append(test, ' ', btn('Edit', '', () => editChannel(c)), ' ', btn('Remove', '', () => remove('channel/delete', c.name)));
+      tr.append(el('td', null, c.name), el('td', 'det', c.type === 'slack' ? 'Slack' : 'E-mail'), info, td); t.append(tr);
+    });
+    box.append(t);
+  }
+}
+
+function card(k) {
+  const c = el('div', 'card job'), top = el('div', 'top'), r = k.result, busy = running.has(k.name);
+  const go = btn(busy ? 'Checking…' : 'Check now', '', async () => { running.add(k.name); render(); try { showErr(); await api('run', { name: k.name }); } catch (e) { showErr(e); } running.delete(k.name); refresh(); });
+  go.disabled = busy;
+  top.append(el('b', null, k.name), el('span', 'sp'), go);
+  const n = r && r.report ? r.report.findings.length : 0;
+  if (n) top.append(btn(open.has(k.name) ? 'Hide problems' : 'Show problems', '', () => { if (!open.delete(k.name)) open.add(k.name); render(); }));
+  top.append(btn('Edit', '', () => editCheck(k)), btn('Remove', '', () => remove('delete', k.name)));
+  c.append(top, el('div', 'meta', [k.conn.slice(1), k.next ? `next ${when(k.next)}` : 'manual only', (k.notify || []).length ? `tells ${k.notify.join(', ')}` : 'no messages'].join('  ·  ')));
+  if (!r) c.append(el('div', 'op', 'Not run yet.'));
+  else if (r.error) c.append(el('div', 'op bad', `Failed ${when(r.time)}: ${r.error}`));
+  else c.append(el('div', 'op ' + (n ? 'warn' : 'ok'), `${n ? plural(n) : 'No problems'}, ${when(r.time)}`));
+  if (r && r.unsent) c.append(el('div', 'op bad', `The message was not delivered: ${r.unsent}`));
+  if (n && open.has(k.name)) { const s = el('div', 'sub'); s.append(findings(r.report)); c.append(s); c.classList.add('hasf'); }
+  return c;
+}
+
+$('kSched').onchange = () => { $('kCron').hidden = $('kSched').value !== 'custom'; };
+async function editCheck(k) {
+  const conns = await connections;
+  if (!conns.length) { showErr(new Error('Save a connection on the Connections page first.')); return; }
+  $('kName').value = k ? k.name : ''; $('kName').readOnly = !!k;
+  const list = conns.map(c => '@' + c.name); if (k && !list.includes(k.conn)) list.push(k.conn);
+  $('kConn').replaceChildren(...list.map(v => { const o = el('option', null, v.slice(1)); o.value = v; return o; }));
+  $('kConn').value = k ? k.conn : list.includes(conn.value) ? conn.value : list[0];
+  const s = k ? k.schedule || '' : '0 9 * * *', known = s !== 'custom' && [...$('kSched').options].some(o => o.value === s);
+  $('kSched').value = known ? s : 'custom'; $('kCron').value = known ? '' : s; $('kSched').onchange();
+  $('kNotify').replaceChildren(...state.channels.map(c => { const l = el('label', 'check'), i = el('input'); i.type = 'checkbox'; i.value = c.name; i.checked = k ? (k.notify || []).includes(c.name) : true; l.append(i, c.name); return l; }));
+  if (!state.channels.length) $('kNotify').append(el('div', 'hint', 'No channels yet. You can add one later.'));
+  dialog('ckDlg', () => {
+    const name = $('kName').value.trim(), custom = $('kSched').value === 'custom', schedule = custom ? $('kCron').value.trim() : $('kSched').value;
+    if (!k && state.checks.some(x => x.name === name)) throw new Error('A check with this name already exists');
+    if (custom && !schedule) throw new Error('Enter a cron expression');
+    return api('save', { name, conn: $('kConn').value, schedule, notify: [...$('kNotify').querySelectorAll('input:checked')].map(x => x.value) });
+  });
+}
+$('addCheck').onclick = () => editCheck();
+
+const chSync = () => { const m = $('cType').value === 'email'; document.querySelector('.slack').hidden = m; document.querySelector('.email').hidden = !m; };
+$('cType').onchange = chSync;
+function editChannel(c) {
+  $('cName').value = c ? c.name : ''; $('cName').readOnly = !!c; $('cType').value = c ? c.type : 'slack';
+  $('cHook').value = $('cPass').value = '';
+  for (const [id, k] of [['cSmtp', 'smtp'], ['cFrom', 'from'], ['cTo', 'to'], ['cUser', 'user']]) $(id).value = c && c[k] || '';
+  $('cHookHint').textContent = c && c.type === 'slack' ? 'Leave empty to keep the saved one.' : 'Create it in Slack under Apps, Incoming Webhooks. Services with a Slack compatible webhook work too.';
+  $('cPassHint').hidden = !(c && c.user); chSync();
+  dialog('chDlg', async () => {
+    const v = id => $(id).value.trim(), type = $('cType').value, name = v('cName');
+    if (!c && state.channels.some(x => x.name === name)) throw new Error('A channel with this name already exists');
+    await api('channel', type === 'slack' ? { name, type, secret: v('cHook') } : { name, type, smtp: v('cSmtp'), from: v('cFrom'), to: v('cTo'), user: v('cUser'), secret: $('cPass').value });
+    delete tested[name];
+  });
+}
+$('addChannel').onclick = () => editChannel();
+
+function remove(path, name) { $('dTitle').textContent = `Remove ${name}?`; dialog('delDlg', () => api(path, { name })); }
+picker(conn)(); refresh();
+</script>
+</body>
+</html>

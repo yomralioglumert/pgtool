@@ -52,6 +52,10 @@ func (c *Config) eachSecret(fn func(name string, s *string)) {
 		fn("backup "+n+" passphrase", &v.Passphrase)
 		c.Backups[n] = v
 	}
+	for n, v := range c.Channels {
+		fn("channel "+n, &v.Secret)
+		c.Channels[n] = v
+	}
 	fn("mask key", &c.MaskKey)
 }
 
