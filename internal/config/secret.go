@@ -52,6 +52,7 @@ func (c *Config) eachSecret(fn func(name string, s *string)) {
 		fn("backup "+n+" passphrase", &v.Passphrase)
 		c.Backups[n] = v
 	}
+	fn("mask key", &c.MaskKey)
 }
 
 func (c *Config) keychainRefs() map[string]bool {
@@ -212,4 +213,37 @@ func ResolveConn(s string) (string, error) {
 		return "", err
 	}
 	return ci.String(), nil
+}
+
+// MaskKey returns the secret that makes masked values impossible to guess. It
+// is created on first use and has to stay the same: with another key every
+// masked row looks changed.
+func MaskKey() (string, error) {
+	if k := os.Getenv("PGTOOL_MASK_KEY"); k != "" {
+		return k, nil
+	}
+	c, err := Load()
+	if err != nil {
+		return "", err
+	}
+	if c.MaskKey == "" {
+		k := rand.Text()
+		err := Update(func(c *Config) error {
+			if c.MaskKey == "" {
+				c.MaskKey = k
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if c, err = Load(); err != nil {
+			return "", err
+		}
+	}
+	k, err := Secret(c.MaskKey)
+	if err != nil {
+		return "", fmt.Errorf("mask key: %w (or delete mask_key from the config file to start with a new one)", err)
+	}
+	return k, nil
 }

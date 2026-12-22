@@ -145,3 +145,22 @@ func TestConn(t *testing.T) {
 		t.Error("a connection in use by a backup must not be removable")
 	}
 }
+
+func TestMaskKey(t *testing.T) {
+	keyring.MockInit()
+	f := setup(t, "")
+	a, err := MaskKey()
+	if err != nil || len(a) < 20 {
+		t.Fatalf("%q %v", a, err)
+	}
+	if b, err := MaskKey(); err != nil || b != a {
+		t.Errorf("the key changed: %q %v", b, err)
+	}
+	if raw, _ := os.ReadFile(f); strings.Contains(string(raw), a) {
+		t.Error("the key is in the config file")
+	}
+	t.Setenv("PGTOOL_MASK_KEY", "env")
+	if b, _ := MaskKey(); b != "env" {
+		t.Errorf("got %q", b)
+	}
+}

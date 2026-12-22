@@ -20,6 +20,7 @@ type Config struct {
 	Connections map[string]Connection `json:"connections"`
 	Storages    map[string]Storage    `json:"storages"`
 	Backups     map[string]Backup     `json:"backups"`
+	MaskKey     string                `json:"mask_key,omitempty"`
 }
 
 // Connection is a saved server. Params are libpq keywords such as host, port,

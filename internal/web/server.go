@@ -28,6 +28,7 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("POST /api/run", runHandler)
+	mux.HandleFunc("POST /api/mask/suggest", suggestHandler)
 	p := &pools{m: map[string]*poolEntry{}}
 	connRoutes(mux, p)
 	monitorRoutes(mux, p)
@@ -98,6 +99,13 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		*s = v
 	}
+	if len(opt.Mask) > 0 {
+		var err error
+		if opt.MaskKey, err = config.MaskKey(); err != nil {
+			fail(w, err)
+			return
+		}
+	}
 	var logs []string
 	rep, err := engine.Run(r.Context(), opt, func(s string) { logs = append(logs, s) })
 	resp := map[string]any{"report": rep, "log": logs}
@@ -107,6 +115,26 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func suggestHandler(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		From string `json:"from"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	conn, err := config.ResolveConn(in.From)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	rules, err := engine.SuggestMask(r.Context(), conn)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

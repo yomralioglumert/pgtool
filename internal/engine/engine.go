@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yomralioglumert/pgtool/internal/catalog"
 	"github.com/yomralioglumert/pgtool/internal/datasync"
+	"github.com/yomralioglumert/pgtool/internal/mask"
 	"github.com/yomralioglumert/pgtool/internal/pg"
 	"github.com/yomralioglumert/pgtool/internal/schemadiff"
 )
@@ -39,6 +41,10 @@ type Options struct {
 	// so copied rows stay byte-identical and FK order does not matter.
 	FireTriggers bool `json:"fire_triggers"`
 	BatchSize    int  `json:"batch_size"`
+
+	// Mask holds rules such as "users.email=email", see package mask.
+	Mask    []string `json:"mask"`
+	MaskKey string   `json:"-"`
 }
 
 type Report struct {
@@ -51,6 +57,8 @@ type Report struct {
 	Skipped  []schemadiff.Change     `json:"schema_skipped,omitempty"`
 	Data     []*datasync.TableReport `json:"data,omitempty"`
 	DataNote string                  `json:"data_note,omitempty"`
+	Masked   []string                `json:"masked,omitempty"`   // rules in effect, one per column
+	Unmasked []string                `json:"unmasked,omitempty"` // look like personal data but are copied as they are
 	Duration string                  `json:"duration"`
 }
 
@@ -75,6 +83,9 @@ func (o *Options) normalize() error {
 	}
 	if o.Mode == datasync.TwoWay && (o.Drop || o.Delete) {
 		return errors.New("drop/delete are one-way only: two-way sync cannot tell a deleted row from a new one")
+	}
+	if o.Mode == datasync.TwoWay && len(o.Mask) > 0 {
+		return errors.New("masking is one-way only: a two-way sync would write the masked values back to the source")
 	}
 	if !o.Schema && !o.Data {
 		o.Schema, o.Data = true, true
@@ -188,6 +199,12 @@ func Run(ctx context.Context, opt Options, log func(string)) (*Report, error) {
 		return nil, err
 	}
 
+	// Before anything is written, so that a wrong rule changes nothing.
+	masks, err := planMask(ctx, &opt, rep, from, fromCat)
+	if err != nil {
+		return nil, err
+	}
+
 	if opt.Schema {
 		planSchema(&opt, rep, fromCat, toCat)
 		if opt.Apply && len(rep.ToTarget)+len(rep.ToSource) > 0 {
@@ -217,7 +234,7 @@ func Run(ctx context.Context, opt Options, log func(string)) (*Report, error) {
 				tables = append(tables, k)
 			}
 		}
-		if err := runData(ctx, &opt, rep, from, to, fromCat, toCat, tables, log); err != nil {
+		if err := runData(ctx, &opt, rep, from, to, fromCat, toCat, tables, masks, log); err != nil {
 			return rep, err
 		}
 	}
@@ -240,6 +257,74 @@ func loadBoth(ctx context.Context, a, b *pgxpool.Pool) (*catalog.Catalog, *catal
 		return nil, nil, fmt.Errorf("target catalog: %w", rb.err)
 	}
 	return ca, rb.c, nil
+}
+
+func planMask(ctx context.Context, opt *Options, rep *Report, from *pgxpool.Pool, cat *catalog.Catalog) (mask.Set, error) {
+	rules, err := mask.Parse(opt.Mask)
+	if err != nil {
+		return nil, err
+	}
+	if len(rules) > 0 && opt.MaskKey == "" {
+		return nil, errors.New("masking needs a key")
+	}
+	// Tables without a primary key are never copied.
+	set, err := mask.Resolve(cat, rules, func(t string) bool { return opt.tableMatch(t) && len(cat.Tables[t].PK) > 0 })
+	if err != nil || !opt.Data || opt.Mode != datasync.OneWay {
+		return set, err
+	}
+	if len(set) > 0 {
+		rows, err := from.Query(ctx, mask.ForeignKeysSQL)
+		if err != nil {
+			return nil, err
+		}
+		fks, err := pgx.CollectRows(rows, pgx.RowToStructByPos[mask.ForeignKey])
+		if err != nil {
+			return nil, err
+		}
+		if err := set.CheckForeignKeys(slices.DeleteFunc(fks, func(f mask.ForeignKey) bool {
+			return !opt.tableMatch(f.Table) || !opt.tableMatch(f.RefTable)
+		})); err != nil {
+			return nil, err
+		}
+	}
+	for t, cols := range set {
+		for c, m := range cols {
+			if m != mask.Keep {
+				rep.Masked = append(rep.Masked, mask.Rule{Pattern: t + "." + c, Method: m}.String())
+			}
+		}
+	}
+	slices.Sort(rep.Masked)
+	for _, f := range mask.Detect(cat) {
+		if set[f.Table][f.Column] == "" && opt.tableMatch(f.Table) && len(cat.Tables[f.Table].PK) > 0 {
+			rep.Unmasked = append(rep.Unmasked, f.Table+"."+f.Column)
+		}
+	}
+	return set, nil
+}
+
+// SuggestMask returns rules for the columns that look like personal data.
+func SuggestMask(ctx context.Context, conn string) ([]string, error) {
+	pool, err := pg.Connect(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	defer pool.Close()
+	cat, err := catalog.Load(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, f := range mask.Detect(cat) {
+		switch {
+		case len(cat.Tables[f.Table].PK) == 0: // not copied
+		case f.PK:
+			out = append(out, "# part of the primary key, cannot be masked: "+f.Table+"."+f.Column)
+		default:
+			out = append(out, f.Rule().String())
+		}
+	}
+	return out, nil
 }
 
 func planSchema(opt *Options, rep *Report, fromCat, toCat *catalog.Catalog) {
@@ -279,11 +364,11 @@ func execChanges(ctx context.Context, pool *pgxpool.Pool, cs []schemadiff.Change
 	})
 }
 
-func runData(ctx context.Context, opt *Options, rep *Report, from, to *pgxpool.Pool, fromCat, toCat *catalog.Catalog, tables []string, log func(string)) error {
+func runData(ctx context.Context, opt *Options, rep *Report, from, to *pgxpool.Pool, fromCat, toCat *catalog.Catalog, tables []string, masks mask.Set, log func(string)) error {
 	fs := &datasync.Side{Pool: from, Cat: fromCat}
 	ts := &datasync.Side{Pool: to, Cat: toCat}
 	dopt := datasync.Options{Mode: opt.Mode, Conflict: opt.Conflict, Delete: opt.Delete, Apply: opt.Apply,
-		BatchSize: opt.BatchSize, Parallel: 4}
+		BatchSize: opt.BatchSize, Parallel: 4, Mask: masks, MaskKey: opt.MaskKey}
 	if opt.Apply {
 		var err error
 		if ts.Tx, err = beginWrite(ctx, to, opt.FireTriggers, "target", log); err != nil {

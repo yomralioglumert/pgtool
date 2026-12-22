@@ -48,6 +48,7 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 | `--drop` | Tek yönde: A'da olmayan şema nesnelerini B'den sil |
 | `--delete` | Tek yönde: A'da olmayan satırları B'den sil |
 | `--fire-triggers` | Satır yazarken kullanıcı trigger'ları çalışsın (varsayılan: kapalı) |
+| `--mask`, `--mask-file` | Tek yönde: kişisel verileri kopyalarken değiştir ([Veri maskeleme](#veri-maskeleme)) |
 | `--batch` | Batch başına satır (varsayılan 2000) |
 
 ## Nasıl çalışır
@@ -63,6 +64,42 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 - Sadece bir tarafta olan nesne/satır diğer tarafa kopyalanır.
 - İki tarafta da olup farklı olanlar `--conflict` ile çözülür: `from` (A kazanır), `to` (B kazanır), `skip` (dokunma, raporla), `newer:<kolon>` (o kolondaki zaman/sayı değeri büyük olan kazanır; şema farkları için `skip` gibi davranır).
 - **Silme yapılmaz**: durum tutmadan "B'de silinmiş satır" ile "A'ya yeni eklenmiş satır" ayırt edilemez. Bu yüzden `--drop` ve `--delete` sadece tek yönde çalışır.
+
+## Veri maskeleme
+
+Production'dan geliştirme ortamına kopyalarken e-posta, telefon, ad gibi alanları sahteleriyle değiştirir. Maskeleme kaynak veritabanının içinde yapılır, yani maskelenen kolonların gerçek değerleri oradan hiç çıkmaz.
+
+```bash
+pgtool mask --from @prod > mask.txt                       # kolon adlarına bakıp kural önerir
+pgtool sync --from @prod --to @dev --mask-file mask.txt
+pgtool sync --from @prod --to @dev --mask auto            # önerilenlerin hepsini uygula
+```
+
+```
+# mask.txt: [şema.]tablo.kolon=yöntem, * kullanılabilir, sonraki kural öncekini ezer
+*.email=email
+users.phone=phone
+users.notes=null
+settings.data=fixed:{}
+```
+
+| Yöntem | Sonuç |
+|---|---|
+| `email` | `user_1f3a…@example.com` |
+| `phone` | `+999` ve 11 rakam (gerçek bir ülke kodu değil) |
+| `name`, `first_name`, `last_name` | listeden bir ad |
+| `hash` | 32 haneli hex; metin ve uuid için |
+| `last4` | `****1234` |
+| `year` | aynı yılın 1 Ocak'ı; tarihler için |
+| `null`, `fixed:METİN` | boş veya sabit değer |
+| `keep` | maskeleme, önceki kurala istisna |
+
+- **Öneriler kolon adına göre tahmindir.** Serbest metin ve JSON içindeki kişisel veriler bulunmaz; listeyi kendin de kontrol et. Kişisel veri gibi görünen ama maskelenmeyen kolonlar her raporda uyarı olarak çıkar.
+- Aynı değer her zaman aynı sonucu verir: ikinci sync'te fark çıkmaz, farklı tablolardaki aynı e-posta yine eşleşir. Bunu sağlayan gizli anahtar ilk kullanımda üretilip bağlantı parolalarıyla aynı yerde saklanır. Birden çok bilgisayarda aynı sonucu almak için hepsinde aynı `PGTOOL_MASK_KEY`'i ayarla.
+- Hedefte daha önce maskelenmeden kopyalanmış satırlar bir sonraki maskeli sync'te değiştirilir. Kaynakta artık olmayan satırlar için `--delete` de gerekir.
+- Hiçbir kolonla eşleşmeyen kural hatadır ve hiçbir şey yazılmadan durur. Primary key maskelenemez; foreign key'in iki tarafı aynı yöntemle maskelenmelidir.
+- `name` farklı kişilere aynı adı verebilir. UNIQUE kolonlarda `email` veya `hash` kullan.
+- Yalnızca tek yönlü diff ve sync için geçerlidir. Yedekler maskelenmez.
 
 ## Bağlantı profilleri
 
@@ -211,6 +248,7 @@ internal/pg/         bağlantı ve ortak yardımcılar
 internal/catalog/    şema okuma
 internal/schemadiff/ şema karşılaştırma ve DDL üretimi
 internal/datasync/   streaming veri diff ve sync
+internal/mask/       kişisel veri kuralları ve maskeleme ifadeleri
 internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kullanır)
 internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
