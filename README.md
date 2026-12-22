@@ -100,6 +100,23 @@ echo "update orders set note = null" | pgtool query --conn @dev --write -
 - Arayüzde çalışan son 500 sorgu, config dosyasının yanındaki `history.jsonl` içinde tutulur. İçinde `password` geçenler kaydedilmez.
 - `COPY ... FROM STDIN` desteklenmez.
 
+## Canlı izleme
+
+Web arayüzündeki **Monitor** sayfası 2 saniyede bir yenilenir: bağlantı sayısı, aktif sorgular, saniyedeki transaction, cache isabet oranı ve oturumlar. Bir oturum başkasını bekliyorsa kimi ve hangi kilidi beklediği görünür. Oturumun sorgusunu iptal edebilir veya oturumu kapatabilirsin.
+
+```bash
+pgtool monitor --conn @prod --watch 2s        # oturumlar ve kilitler
+pgtool monitor --conn @prod slow --sort mean  # yavaş sorgular
+pgtool monitor --conn @prod tables            # boyutlar ve şişme
+pgtool monitor --conn @prod indexes --json
+pgtool monitor --conn @prod cancel 1234       # sorguyu iptal et (kill: oturumu kapat)
+```
+
+- **Yavaş sorgular** `pg_stat_statements` eklentisini ister. Kurulu değilse pgtool ne yapılacağını söyler.
+- **Şişme (bloat)** planlayıcı istatistiklerinden tahmin edilir, tabloyu taramaz. İstatistik yoksa boş görünür; `ANALYZE` çalıştırmak yeterlidir. Index tahmini yalnızca B-tree içindir.
+- Başka kullanıcıların sorgularını görmek için kullanıcıya `pg_monitor` rolü verilmelidir.
+- İzlemenin kendisi de sunucuda saniyede yaklaşık bir transaction üretir ve bir iki bağlantı kullanır. Sekme arka plandayken durur.
+
 ## Yedekleme ve geri yükleme
 
 ```bash
@@ -167,5 +184,6 @@ internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kul
 internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
 internal/query/      SQL çalıştırma, dışa aktarma ve geçmiş
+internal/monitor/    oturumlar, kilitler, yavaş sorgular, boyut ve şişme
 internal/web/        HTTP API ve gömülü arayüz
 ```

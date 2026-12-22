@@ -28,7 +28,9 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("POST /api/run", runHandler)
-	connRoutes(mux)
+	p := &pools{m: map[string]*poolEntry{}}
+	connRoutes(mux, p)
+	monitorRoutes(mux, p)
 	queryRoutes(mux)
 	backupRoutes(mux, m)
 	return guard(mux, password)

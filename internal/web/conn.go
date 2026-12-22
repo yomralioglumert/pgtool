@@ -30,7 +30,7 @@ func (in connInput) merge(c *config.Config) config.Connection {
 	return config.Connection{Params: in.Params, Password: cmp.Or(in.Password, c.Connections[in.Name].Password)}
 }
 
-func connRoutes(mux *http.ServeMux) {
+func connRoutes(mux *http.ServeMux, p *pools) {
 	mux.HandleFunc("GET /api/connections", func(w http.ResponseWriter, r *http.Request) {
 		c, err := config.Load()
 		if err != nil {
@@ -38,8 +38,8 @@ func connRoutes(mux *http.ServeMux) {
 			return
 		}
 		out := []connView{}
-		for n, p := range c.Connections {
-			out = append(out, connView{n, p.Params, p.Password != ""})
+		for n, v := range c.Connections {
+			out = append(out, connView{n, v.Params, v.Password != ""})
 		}
 		slices.SortFunc(out, func(a, b connView) int { return cmp.Compare(a.Name, b.Name) })
 		writeJSON(w, http.StatusOK, map[string]any{"connections": out, "plain_secrets": c.PlainSecrets()})
@@ -88,6 +88,7 @@ func connRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/connections/save", func(w http.ResponseWriter, r *http.Request) {
 		var in connInput
 		if readJSON(w, r, &in) {
+			defer p.reset()
 			reply(w, config.Update(func(c *config.Config) error {
 				c.Connections[in.Name] = in.merge(c)
 				return nil
@@ -100,6 +101,7 @@ func connRoutes(mux *http.ServeMux) {
 			Name string `json:"name"`
 		}
 		if readJSON(w, r, &in) {
+			defer p.reset()
 			reply(w, config.Update(func(c *config.Config) error {
 				delete(c.Connections, in.Name)
 				return nil
