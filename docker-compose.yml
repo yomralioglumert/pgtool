@@ -1,0 +1,16 @@
+# export PGTOOL_SECRET_KEY=$(openssl rand -hex 32)   and keep a copy of it
+# docker compose up -d && docker compose logs pgtool | grep "setup code"
+services:
+  pgtool:
+    image: ghcr.io/yomralioglumert/pgtool:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080" # put a proxy with HTTPS in front to open it to others
+    environment:
+      PGTOOL_SECRET_KEY: ${PGTOOL_SECRET_KEY:?run openssl rand -hex 32 and keep the value}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - pgtool:/data
+volumes:
+  pgtool:

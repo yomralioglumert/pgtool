@@ -259,7 +259,80 @@ Ayarlar kullanıcının config klasöründe `pgtool/config.json` dosyasındadır
 
 `pgtool serve` varsayılan olarak sadece `127.0.0.1`'de dinler. Diff sayfası bağlantı cümlelerini sadece tarayıcı oturumunda tutar; kayıtlı yedekleme parolaları tarayıcıya hiç gönderilmez.
 
-Başka bilgisayarlardan erişilecek bir adreste (`--addr 0.0.0.0:8080`) veya kendi alan adınla bir proxy arkasında çalıştırmak için `PGTOOL_PASSWORD` ayarlaman gerekir; tarayıcı bu parolayı sorar (kullanıcı adı önemsizdir). Trafiği şifrelemek için önüne HTTPS sağlayan bir proxy koy.
+Tek başına kullanırken kendi bilgisayarında giriş sorulmaz. Başkalarının erişebileceği bir adreste (`--addr 0.0.0.0:8080`) kullanıcı hesapları kendiliğinden açılır. Loopback'te de istersen `--login` ver. Hesap yerine tek ortak parola yeterliyse `PGTOOL_PASSWORD` ayarla; tarayıcı bu parolayı sorar (kullanıcı adı önemsizdir).
+
+## Kendi sunucunda çalıştırma
+
+Tek konteyner, ek veritabanı gerekmez. İmajda pgtool ile PostgreSQL 18'in `pg_dump`, `pg_restore` ve `psql` araçları bulunur; root olmayan bir kullanıcıyla çalışır. Her şey `/data` diskinde durur.
+
+### Kubernetes
+
+```bash
+helm install pgtool oci://ghcr.io/yomralioglumert/charts/pgtool -n pgtool --create-namespace
+# veya bu depodan: helm install pgtool deploy/helm/pgtool -n pgtool --create-namespace
+
+kubectl -n pgtool logs deploy/pgtool | grep "setup code"     # ilk yöneticiyi açmak için
+kubectl -n pgtool port-forward svc/pgtool 8080:80            # http://localhost:8080
+```
+
+Dışarı açmak için `values.yaml`:
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  host: pgtool.example.com
+  tlsSecret: pgtool-tls
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"   # büyük sync tek uzun istektir
+timezone: Europe/Istanbul
+```
+
+Gateway API için `httpRoute`, diğer ayarlar için [values.yaml](deploy/helm/pgtool/values.yaml) dosyasına bak.
+
+### Docker
+
+```bash
+export PGTOOL_SECRET_KEY=$(openssl rand -hex 32)      # bir kopyasını sakla
+docker compose up -d
+docker compose logs pgtool | grep "setup code"
+```
+
+### Bilmen gerekenler
+
+- **`PGTOOL_SECRET_KEY` kayıtlı parolaları şifreler (AES-256-GCM).** Kaybolursa bağlantı, depo ve yedek parolaları okunamaz. Helm bunu ilk kurulumda üretir ve `<ad>-key` Secret'ında tutar. Kopyasını kümenin dışında sakla. Argo CD gibi chart'ı yalnızca render eden araçlarda `secretKey.existingSecret` kullan, yoksa anahtar her seferinde değişir.
+- **HTTPS'i öndeki proxy sağlar**, pgtool düz HTTP konuşur.
+- **Tek kopya çalışır.** Zamanlayıcı ve dosyalar tek diskte olduğu için replica sayısı artırılamaz.
+- `helm uninstall` diski ve anahtarı silmez.
+- Yedekleri aynı diske değil, mümkünse S3 uyumlu bir depoya al.
+
+### Kullanıcılar ve roller
+
+| Rol | Yapabildikleri |
+|---|---|
+| `viewer` | Diff, yedek, migration, izleme ve sağlık ekranlarını görür. Bir şey değiştiremez, SQL çalıştıramaz |
+| `editor` | Kayıtlı bağlantılarda SQL, sync, migration, yedek ve geri yükleme |
+| `admin` | Ayrıca bağlantılar, depolar, bildirim kanalları, kullanıcılar ve etkinlik kaydı |
+
+- Roller tüm kayıtlı bağlantılar için geçerlidir; bağlantı başına yetki henüz yok. İzleme ekranı, içinde veri olabilecek sorgu metinlerini `viewer`'a da gösterir.
+- Editörün gücü, kayıtlı bağlantının veritabanındaki yetkisi kadardır. Bağlantıyı yalnızca gereken yetkilere sahip bir rolle kaydet.
+- Bağlantı cümlesini yalnızca yöneticiler elle yazabilir; diğerleri kayıtlı bağlantıları `@ad` veya `@ad/veritabanı` olarak kullanır.
+- Migration klasörü sunucuda `PGTOOL_MIGRATIONS` (varsayılan `/data/migrations`) içinde kalır.
+- **Users** sayfasındaki etkinlik kaydı kimin neyi ne zaman yaptığını gösterir. Aynı satırlar konteyner loguna da yazılır.
+- Oturum 7 gün sürer. Aynı adresten bir dakikada 5 hatalı denemeden sonra giriş bekletilir.
+- Yöneticinin parolası unutulursa: `kubectl -n pgtool exec -it deploy/pgtool -- pgtool user password AD`
+
+| Değişken | |
+|---|---|
+| `PGTOOL_SECRET_KEY` | Kayıtlı parolaları şifreleyen anahtar, en az 16 karakter |
+| `PGTOOL_ADMIN_USER`, `PGTOOL_ADMIN_PASSWORD` | İlk yöneticiyi kurulum kodu olmadan oluşturur; hesap varsa etkisizdir |
+| `PGTOOL_TRUST_PROXY=true` | İstemci adresini `X-Forwarded-For`'dan al; yalnızca önünde bir proxy varsa aç |
+| `PGTOOL_MIGRATIONS` | Migration dosyalarının klasörü |
+| `TZ` | Yedekleme saatlerinin saat dilimi |
+
+### Yayınlama
+
+`v0.2.0` gibi bir etiket push edildiğinde GitHub Actions imajı (amd64, arm64) ve chart'ı `ghcr.io`'ya gönderir.
 
 ## Test
 
@@ -284,5 +357,11 @@ internal/query/      SQL çalıştırma, dışa aktarma ve geçmiş
 internal/health/     sağlık kontrolleri, bildirim kanalları ve zamanlama
 internal/migrate/    migration dosyaları, uygulama ve geri alma
 internal/monitor/    oturumlar, kilitler, yavaş sorgular, boyut ve şişme
+internal/auth/       web kullanıcıları, oturumlar ve etkinlik kaydı
 internal/web/        HTTP API ve gömülü arayüz
+deploy/helm/pgtool/  Kubernetes kurulumu
 ```
+
+## Lisans
+
+[Apache License 2.0](LICENSE)

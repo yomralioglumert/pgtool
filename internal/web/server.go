@@ -8,12 +8,13 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"time"
 
+	"github.com/yomralioglumert/pgtool/internal/auth"
 	"github.com/yomralioglumert/pgtool/internal/backup"
 	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/engine"
@@ -23,8 +24,9 @@ import (
 //go:embed static
 var static embed.FS
 
-// Handler returns the HTTP handler; exported so it can be mounted elsewhere.
-func Handler(m *backup.Manager, password string) http.Handler {
+// Handler returns the HTTP handler. It is protected by accounts when acc is
+// set, otherwise by password, otherwise it only answers on loopback.
+func Handler(m *backup.Manager, password string, acc *accounts) http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
@@ -37,7 +39,21 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	healthRoutes(mux, p)
 	queryRoutes(mux)
 	backupRoutes(mux, m)
-	return guard(mux, password)
+	var h http.Handler
+	if acc != nil {
+		acc.routes(mux)
+		h = acc.guard(mux)
+	} else {
+		mux.HandleFunc("GET /api/auth/state", func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]bool{"accounts": false})
+		})
+		h = guard(mux, password)
+	}
+	// Health checks come from the container platform, without a login.
+	outer := http.NewServeMux()
+	outer.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
+	outer.Handle("/", h)
+	return outer
 }
 
 // guard protects the API, which can use stored credentials. With a password it
@@ -81,10 +97,15 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
 		return false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err == nil {
+		err = json.Unmarshal(b, v)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return false
 	}
+	note(r.Context(), b)
 	return true
 }
 
@@ -93,8 +114,17 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &opt) {
 		return
 	}
+	if opt.Apply {
+		if rq := requestOf(r.Context()); rq != nil {
+			rq.event.Action = "sync"
+		}
+		if !can(r.Context(), auth.Editor) {
+			forbid(w, auth.Editor)
+			return
+		}
+	}
 	for _, s := range []*string{&opt.From, &opt.To} {
-		v, err := config.ResolveConn(*s)
+		v, err := resolveConn(r.Context(), *s)
 		if err != nil {
 			fail(w, err)
 			return
@@ -126,7 +156,7 @@ func suggestHandler(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	conn, err := config.ResolveConn(in.From)
+	conn, err := resolveConn(r.Context(), in.From)
 	if err != nil {
 		fail(w, err)
 		return
@@ -145,10 +175,15 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// Serve runs the UI and the backup scheduler until ctx is cancelled.
-func Serve(ctx context.Context, addr, password string, log func(string)) error {
-	if password == "" && !isLoopback(addr) {
-		return fmt.Errorf("%s is reachable from other computers: set PGTOOL_PASSWORD to protect the web UI", addr)
+// Serve runs the UI and the backup scheduler until ctx is cancelled. With
+// login, or on an address other computers can reach, people sign in with user
+// accounts, unless one shared password is set.
+func Serve(ctx context.Context, addr, password string, login bool, log func(string)) error {
+	if login && password != "" {
+		return errors.New("user accounts and PGTOOL_PASSWORD cannot be used together: unset one")
+	}
+	if err := config.EncryptSaved(); err != nil {
+		return err
 	}
 	// Listen first: a second pgtool on the same port must not start a
 	// second scheduler.
@@ -156,10 +191,17 @@ func Serve(ctx context.Context, addr, password string, log func(string)) error {
 	if err != nil {
 		return err
 	}
+	var acc *accounts
+	if login || password == "" && !isLoopback(addr) {
+		if acc, err = openAccounts(log); err != nil {
+			ln.Close()
+			return err
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	m := backup.NewManager(ctx, log)
-	srv := &http.Server{Handler: Handler(m, password), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: Handler(m, password, acc), ReadHeaderTimeout: 10 * time.Second}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)

@@ -49,7 +49,7 @@ func queryRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		conn, err := config.ResolveConn(in.Conn)
+		conn, err := resolveConn(r.Context(), in.Conn)
 		if err != nil {
 			fail(w, err)
 			return
@@ -58,11 +58,14 @@ func queryRoutes(mux *http.ServeMux) {
 		// The request context ends when the browser aborts, which cancels
 		// the query on the server too.
 		rep, err := query.Run(r.Context(), conn, in.SQL, query.Options{Write: in.Write, MaxRows: editorRows})
-		e := query.Entry{Time: start, SQL: in.SQL, Millis: rep.Millis}
+		e := query.Entry{User: userName(r.Context()), Time: start, SQL: in.SQL, Millis: rep.Millis}
 		resp := map[string]any{"report": rep}
 		if err != nil {
 			e.Error = err.Error()
 			resp["error"] = err.Error()
+			if rq := requestOf(r.Context()); rq != nil {
+				rq.event.Error = err.Error()
+			}
 			var qe *query.Error
 			if errors.As(err, &qe) {
 				resp["position"] = qe.Position
@@ -83,7 +86,7 @@ func queryRoutes(mux *http.ServeMux) {
 		if !readJSON(w, r, &in) {
 			return
 		}
-		conn, err := config.ResolveConn(in.Conn)
+		conn, err := resolveConn(r.Context(), in.Conn)
 		if err != nil {
 			fail(w, err)
 			return
@@ -116,6 +119,9 @@ func queryRoutes(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
+		if b, err := json.Marshal(in.input); err == nil {
+			note(r.Context(), b)
+		}
 		fw := &firstWrite{ResponseWriter: w}
 		out, err := query.NewWriter(fw, in.Format)
 		if err == nil {
@@ -124,7 +130,7 @@ func queryRoutes(mux *http.ServeMux) {
 				err = writeResult(out, in.Result)
 			} else {
 				var conn string
-				if conn, err = config.ResolveConn(in.Conn); err == nil {
+				if conn, err = resolveConn(r.Context(), in.Conn); err == nil {
 					err = query.Export(r.Context(), conn, in.SQL, in.Index, false, out)
 				}
 			}
@@ -140,7 +146,7 @@ func queryRoutes(mux *http.ServeMux) {
 	})
 
 	mux.HandleFunc("GET /api/query/history", func(w http.ResponseWriter, r *http.Request) {
-		es, err := query.History()
+		es, err := query.History(userName(r.Context()))
 		if err != nil {
 			fail(w, err)
 			return
@@ -150,7 +156,7 @@ func queryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/query/history/clear", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{}
 		if readJSON(w, r, &in) {
-			reply(w, query.ClearHistory())
+			reply(w, query.ClearHistory(userName(r.Context())))
 		}
 	})
 }

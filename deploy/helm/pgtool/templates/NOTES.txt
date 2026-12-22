@@ -1,0 +1,16 @@
+{{- $name := include "pgtool.fullname" . -}}
+Open pgtool:
+{{- if .Values.ingress.enabled }}
+  http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $name }} 8080:{{ .Values.service.port }}
+  http://localhost:8080
+{{- end }}
+{{ if not (or .Values.admin.password .Values.admin.existingSecret) }}
+The first visit asks for a setup code. It is in the log:
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $name }} | grep "setup code"
+{{ end }}
+{{- if not .Values.secretKey.existingSecret }}
+Keep a copy of the key that encrypts saved passwords, somewhere outside this cluster:
+  kubectl -n {{ .Release.Namespace }} get secret {{ $name }}-key -o jsonpath='{.data.PGTOOL_SECRET_KEY}' | base64 -d
+{{ end }}

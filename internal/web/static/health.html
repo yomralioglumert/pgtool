@@ -28,9 +28,9 @@
   <div class="src"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><button class="primary" id="look">Check now</button></div>
   <div id="err" class="err" role="alert" hidden></div>
   <div id="out" role="status"></div>
-  <h2>Scheduled checks<span class="sp"></span><button class="sm" id="addCheck">Add check</button></h2>
+  <h2>Scheduled checks<span class="sp"></span><button class="sm for-editor" id="addCheck">Add check</button></h2>
   <div id="checks"></div>
-  <h2>Channels<span class="sp"></span><button class="sm" id="addChannel">Add channel</button></h2>
+  <h2>Channels<span class="sp"></span><button class="sm for-admin" id="addChannel">Add channel</button></h2>
   <div id="channels" class="card" style="padding:0"></div>
 </main>
 
@@ -119,8 +119,8 @@ function render() {
     state.channels.forEach(c => {
       const tr = el('tr'), td = el('td'), info = el('td', 'det', c.type === 'email' ? c.to : ''), msg = tested[c.name];
       if (msg) info.append(el('div', msg === 'Test message sent.' ? 'ok' : 'remove', msg));
-      const test = btn('Send test', '', async () => { test.disabled = true; try { await api('channel/test', { name: c.name }); tested[c.name] = 'Test message sent.'; } catch (e) { tested[c.name] = e.message; } render(); });
-      td.append(test, ' ', btn('Edit', '', () => editChannel(c)), ' ', btn('Remove', '', () => remove('channel/delete', c.name)));
+      const test = btn('Send test', 'for-admin', async () => { test.disabled = true; try { await api('channel/test', { name: c.name }); tested[c.name] = 'Test message sent.'; } catch (e) { tested[c.name] = e.message; } render(); });
+      td.append(test, ' ', btn('Edit', 'for-admin', () => editChannel(c)), ' ', btn('Remove', 'for-admin', () => remove('channel/delete', c.name)));
       tr.append(el('td', null, c.name), el('td', 'det', c.type === 'slack' ? 'Slack' : 'E-mail'), info, td); t.append(tr);
     });
     box.append(t);
@@ -129,12 +129,12 @@ function render() {
 
 function card(k) {
   const c = el('div', 'card job'), top = el('div', 'top'), r = k.result, busy = running.has(k.name);
-  const go = btn(busy ? 'Checking…' : 'Check now', '', async () => { running.add(k.name); render(); try { showErr(); await api('run', { name: k.name }); } catch (e) { showErr(e); } running.delete(k.name); refresh(); });
+  const go = btn(busy ? 'Checking…' : 'Check now', 'for-editor', async () => { running.add(k.name); render(); try { showErr(); await api('run', { name: k.name }); } catch (e) { showErr(e); } running.delete(k.name); refresh(); });
   go.disabled = busy;
   top.append(el('b', null, k.name), el('span', 'sp'), go);
   const n = r && r.report ? r.report.findings.length : 0;
   if (n) top.append(btn(open.has(k.name) ? 'Hide problems' : 'Show problems', '', () => { if (!open.delete(k.name)) open.add(k.name); render(); }));
-  top.append(btn('Edit', '', () => editCheck(k)), btn('Remove', '', () => remove('delete', k.name)));
+  top.append(btn('Edit', 'for-editor', () => editCheck(k)), btn('Remove', 'for-editor', () => remove('delete', k.name)));
   c.append(top, el('div', 'meta', [k.conn.slice(1), k.next ? `next ${when(k.next)}` : 'manual only', (k.notify || []).length ? `tells ${k.notify.join(', ')}` : 'no messages'].join('  ·  ')));
   if (!r) c.append(el('div', 'op', 'Not run yet.'));
   else if (r.error) c.append(el('div', 'op bad', `Failed ${when(r.time)}: ${r.error}`));

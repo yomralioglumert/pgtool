@@ -42,7 +42,7 @@ func connRoutes(mux *http.ServeMux, p *pools) {
 			out = append(out, connView{n, v.Params, v.Password != ""})
 		}
 		slices.SortFunc(out, func(a, b connView) int { return cmp.Compare(a.Name, b.Name) })
-		writeJSON(w, http.StatusOK, map[string]any{"connections": out, "plain_secrets": c.PlainSecrets()})
+		writeJSON(w, http.StatusOK, map[string]any{"connections": out, "plain_secrets": c.PlainSecrets(), "encrypted": config.Encrypted()})
 	})
 
 	// parse splits a pasted connection string into the form's fields.

@@ -22,6 +22,7 @@ type Entry struct {
 	SQL    string    `json:"sql"`
 	Millis int64     `json:"ms"`
 	Error  string    `json:"error,omitempty"`
+	User   string    `json:"user,omitempty"` // set when the web UI has accounts
 }
 
 const historyMax = 500
@@ -31,16 +32,21 @@ var historyMu sync.Mutex
 // ALTER ROLE ... PASSWORD 'x' and the like must not end up in a file.
 var secretRe = regexp.MustCompile(`(?i)\bpassword\b|\bpgp_sym_|\buser\s+mapping\b`)
 
+// Sensitive reports whether a query may contain a password.
+func Sensitive(sql string) bool { return secretRe.MatchString(sql) }
+
 func historyPath() (string, error) {
 	p, err := config.Path()
 	return filepath.Join(filepath.Dir(p), "history.jsonl"), err
 }
 
-// History returns the saved queries, newest first.
-func History() ([]Entry, error) {
+// History returns the user's saved queries, newest first. Without accounts the
+// user is empty.
+func History(user string) ([]Entry, error) {
 	historyMu.Lock()
 	defer historyMu.Unlock()
 	es, err := readHistory()
+	es = slices.DeleteFunc(es, func(e Entry) bool { return e.User != user })
 	slices.Reverse(es)
 	return es, err
 }
@@ -72,7 +78,7 @@ func readHistory() ([]Entry, error) {
 
 // Remember appends a query. Running the newest one again only updates it.
 func Remember(e Entry) error {
-	if secretRe.MatchString(e.SQL) || len(e.SQL) > 1<<20 {
+	if Sensitive(e.SQL) || len(e.SQL) > 1<<20 {
 		return nil
 	}
 	historyMu.Lock()
@@ -81,10 +87,13 @@ func Remember(e Entry) error {
 	if err != nil {
 		return err
 	}
-	if n := len(es); n > 0 && es[n-1].SQL == e.SQL && es[n-1].Conn == e.Conn {
+	if n := len(es); n > 0 && es[n-1].SQL == e.SQL && es[n-1].Conn == e.Conn && es[n-1].User == e.User {
 		es = es[:n-1]
 	}
-	es = append(es, e)
+	return writeHistory(append(es, e))
+}
+
+func writeHistory(es []Entry) error {
 	p, err := historyPath()
 	if err != nil {
 		return err
@@ -108,16 +117,13 @@ func Remember(e Entry) error {
 	return os.Rename(f.Name(), p)
 }
 
-// ClearHistory removes every entry.
-func ClearHistory() error {
+// ClearHistory removes the user's entries.
+func ClearHistory(user string) error {
 	historyMu.Lock()
 	defer historyMu.Unlock()
-	p, err := historyPath()
+	es, err := readHistory()
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(p); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return writeHistory(slices.DeleteFunc(es, func(e Entry) bool { return e.User == user }))
 }

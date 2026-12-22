@@ -5,6 +5,7 @@ const btn = (text, cls, fn) => { const b = el('button', 'sm ' + (cls || ''), tex
 
 async function call(url, body, signal) {
   const r = await fetch(url, body && { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 401 && url !== '/api/auth/login') { location.assign('/login.html'); throw new Error('Signed out'); }
   const text = await r.text();
   let j; try { j = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -25,7 +26,42 @@ function dialog(id, send) {
   d.showModal();
 }
 
-const connections = call('/api/connections').then(r => r.connections, () => []);
+// account says whether this server has user accounts, and who is signed in.
+// Controls marked for-editor or for-admin are hidden from other roles; the
+// server checks every request itself.
+const account = call('/api/auth/state');
+account.then(a => {
+  if (!a.user || !document.querySelector('header')) return;
+  document.body.dataset.role = a.role;
+  if (a.role === 'admin') {
+    const l = el('a', location.pathname === '/users.html' ? 'on' : null, 'Users'); l.href = 'users.html';
+    document.querySelector('nav').append(l);
+  }
+  const box = el('div', 'me'), out = btn('Sign out', '', async () => { await call('/api/auth/logout', {}); location.assign('/login.html'); });
+  box.append(el('span', null, a.user), btn('Password', '', changePassword), out);
+  document.querySelector('header').append(box);
+}, () => {});
+
+function changePassword() {
+  const d = el('dialog'), f = el('form'), err = el('div', 'err f'), acts = el('div', 'actions'), cancel = el('button', null, 'Cancel'), ok = el('button', 'primary', 'Change password');
+  f.append(el('h3', null, 'Change your password'));
+  const field = (id, label, auto) => { const b = el('div', 'f'), l = el('label', null, label), i = el('input'); l.htmlFor = i.id = id; i.type = 'password'; i.autocomplete = auto; i.required = true; b.append(l, i); f.append(b); return i; };
+  const old = field('meOld', 'Current password', 'current-password'), pw = field('meNew', 'New password', 'new-password'), again = field('meAgain', 'New password again', 'new-password');
+  err.setAttribute('role', 'alert'); err.hidden = true; cancel.type = 'button'; cancel.onclick = () => d.close();
+  acts.append(cancel, ok); f.append(err, acts); d.append(f); document.body.append(d);
+  d.addEventListener('close', () => d.remove());
+  f.onsubmit = async e => {
+    e.preventDefault(); ok.disabled = true; err.hidden = true;
+    try {
+      if (pw.value !== again.value) throw new Error('The new passwords are not the same.');
+      await call('/api/auth/password', { old: old.value, new: pw.value }); d.close();
+    } catch (x) { err.textContent = x.message; err.hidden = false; }
+    ok.disabled = false;
+  };
+  d.showModal();
+}
+
+const connections = location.pathname === '/login.html' ? Promise.resolve([]) : call('/api/connections').then(r => r.connections, () => []);
 
 // picker puts a list of saved connections over a connection string input. The
 // input stays the source of truth and holds "@name" when one is picked. The
