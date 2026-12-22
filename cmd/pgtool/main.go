@@ -29,6 +29,7 @@ const usage = `pgtool - fast PostgreSQL diff, sync & backup
 Usage:
   pgtool diff  --from URL --to URL [flags]   show schema and data differences
   pgtool sync  --from URL --to URL [flags]   make the databases match
+  pgtool query --conn @NAME "SQL"            run SQL, read only unless --write
   pgtool conn    add|list|test|remove        saved connections, passwords in the system keychain
   pgtool storage add|list|remove             where backups are kept (local disk, S3, R2)
   pgtool backup  add|remove|run|list|verify  back up databases
@@ -62,6 +63,8 @@ func main() {
 		code, err = cmdDiffSync(ctx, os.Args[2:], false)
 	case "sync":
 		code, err = cmdDiffSync(ctx, os.Args[2:], true)
+	case "query":
+		err = cmdQuery(ctx, os.Args[2:])
 	case "conn":
 		err = cmdConn(ctx, os.Args[2:])
 	case "storage":
