@@ -3,8 +3,8 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const btn = (text, cls, fn) => { const b = el('button', 'sm ' + (cls || ''), text); b.addEventListener('click', fn); return b; };
 
-async function call(url, body) {
-  const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+async function call(url, body, signal) {
+  const r = await fetch(url, body && { signal, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const text = await r.text();
   let j; try { j = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
   if (!r.ok) throw new Error(j.error || r.statusText);

@@ -37,7 +37,7 @@ td.n{font-variant-numeric:tabular-nums;text-align:right}th.n{text-align:right}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;width:min(520px,calc(100vw - 32px))}
 dialog::backdrop{background:#0009}
 @media(max-width:800px){.conns{grid-template-columns:1fr}.opts{grid-template-columns:1fr 1fr}}
-nav{display:flex;gap:4px;margin-left:14px}
+nav{display:flex;gap:4px;margin-left:14px;overflow-x:auto;white-space:nowrap}
 nav a{color:var(--mute);text-decoration:none;padding:5px 11px;border-radius:7px}
 nav a:hover{color:var(--text)}nav a.on{background:#232838;color:var(--text)}
 button.sm{padding:5px 10px;font-size:13px}

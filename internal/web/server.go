@@ -29,6 +29,7 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("POST /api/run", runHandler)
 	connRoutes(mux)
+	queryRoutes(mux)
 	backupRoutes(mux, m)
 	return guard(mux, password)
 }

@@ -83,6 +83,23 @@ Parolalar sistemin anahtar zincirinde durur: macOS Keychain, Windows Credential 
 - Anahtar zinciri olmayan Linux sunucularında parolalar config dosyasında düz metin kalır ve pgtool bunu söyler. `PGTOOL_KEYCHAIN=off` aynı davranışı her sistemde seçer.
 - `config.json` başka bir bilgisayara kopyalanırsa parolalar gelmez, yeniden girmek gerekir.
 
+## Sorgu editörü
+
+Web arayüzündeki **Query** sayfasında SQL yazıp çalıştırırsın (⌘↵ veya Ctrl+↵; seçili metin varsa yalnızca o çalışır). Solda tablolar ve kolonlar, altta sonuçlar durur. Sonuçlar CSV veya JSON olarak indirilir.
+
+```bash
+pgtool query --conn @prod "select * from orders limit 10"
+pgtool query --conn @prod --format csv "select * from orders" > orders.csv
+echo "update orders set note = null" | pgtool query --conn @dev --write -
+```
+
+- **Varsayılan salt okunurdur.** Veri değiştirmek için arayüzde "Allow writes", CLI'da `--write` gerekir. Bu, kazara yazmayı önler; güvenlik sınırı değildir, çünkü SQL içinden kapatılabilir. Kesin koruma için salt okunur bir veritabanı kullanıcısı kullan.
+- Arayüz ilk 1000 satırı gösterir. Dışa aktarma hepsini alır; bunun için sorguyu salt okunur olarak yeniden çalıştırır.
+- Bir seferde gönderilen birden çok komut tek transaction'dır: biri hata verirse hepsi geri alınır. `COMMIT` edilmemiş `BEGIN` geri alınır ve uyarı çıkar.
+- **Cancel** sorguyu sunucuda da durdurur.
+- Arayüzde çalışan son 500 sorgu, config dosyasının yanındaki `history.jsonl` içinde tutulur. İçinde `password` geçenler kaydedilmez.
+- `COPY ... FROM STDIN` desteklenmez.
+
 ## Yedekleme ve geri yükleme
 
 ```bash
@@ -149,5 +166,6 @@ internal/datasync/   streaming veri diff ve sync
 internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kullanır)
 internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
+internal/query/      SQL çalıştırma, dışa aktarma ve geçmiş
 internal/web/        HTTP API ve gömülü arayüz
 ```
