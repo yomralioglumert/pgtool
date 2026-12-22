@@ -3,38 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · monitor</title>
+<title>Monitor · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-main{max-width:1300px}
-.top{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.top>div:first-child{width:340px;max-width:100%}
-#info{color:var(--mute);font-size:13px;padding-bottom:9px}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
-.tile .v{font-size:24px;font-weight:600;line-height:1.3}.tile .v small{font-size:13px;font-weight:400;color:var(--mute)}
-.tile label{margin-bottom:2px}.tile svg{display:block;width:100%;height:44px;margin-top:8px;overflow:visible}
-.tile .sub{color:var(--mute);font-size:12px;min-height:18px}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-top:20px}
-.tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);padding:9px 12px}
-.tabs button[aria-selected=true]{color:var(--text);border-color:var(--acc)}
-.tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0;font-size:13px;color:var(--mute);min-height:34px}
-.tools label{display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;margin:0;color:var(--text)}
-.tools select{width:auto;padding:6px 8px}
-#view{overflow-x:auto;padding:0}
-#view td{vertical-align:top;font-size:13px}#view th{white-space:nowrap}
+.src{display:flex;gap:16px 36px;align-items:end;flex-wrap:wrap}.src>div:first-child{width:320px;max-width:100%}
+#info .facts{margin:0}#err{margin-top:20px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.tile{padding:14px 18px 16px;display:flex;flex-direction:column}
+.tile .v{font-size:30px;font-weight:700;line-height:1.25;letter-spacing:-.01em}.tile .v small{font-size:15px;font-weight:400;letter-spacing:0;color:var(--mute)}
+.tile .label{margin:0;color:var(--mute);font-weight:500}.tile .sub{color:var(--mute);font-size:13px;min-height:20px}
+.tile svg{display:block;width:100%;height:44px;margin-top:10px;overflow:visible}
+.sl{fill:none;stroke:var(--acc);stroke-width:2}.sf{fill:var(--acc);opacity:.13}.sb{stroke:var(--line)}.sc{stroke:var(--mute)}
+.fill{height:8px;border-radius:4px;background:var(--hover);margin:auto 0 0;overflow:hidden}.fill i{display:block;height:100%;background:var(--acc)}.fill.hot i{background:var(--del)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-top:28px;overflow-x:auto}
+.tabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;color:var(--mute);padding:9px 14px;white-space:nowrap}
+.tabs button[aria-selected=true]{color:var(--text);border-color:var(--acc)}.tabs button:focus-visible{outline-offset:-3px}
+.tools{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap;margin:14px 0;font-size:14px;color:var(--mute);min-height:34px}
+.tools label{display:flex;gap:8px;align-items:center;font-size:15px;font-weight:400;margin:0;color:var(--text)}
+.tools select{width:auto;min-height:34px;padding-block:4px}
+#view{overflow-x:auto;padding:0}#view td{vertical-align:top}#view th{white-space:nowrap}#view tr:last-child td{border:0}
 #view td.n,#view .nw{white-space:nowrap}
-.sql{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;min-width:260px;max-width:560px;cursor:pointer}
+.sql{font:13.5px/1.5 var(--mono);min-width:260px;max-width:560px;cursor:pointer}
 .sql div{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
-.sql div.open{display:block;white-space:pre-wrap}
-.tag{display:inline-block;font-size:12px;margin-top:3px;color:var(--del)}.tag.hold{color:var(--mod)}
-.bar{display:inline-block;width:60px;height:6px;border-radius:3px;background:#262b36;margin-left:8px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
-tr.hit td{background:#241a1c}
-@media(max-width:900px){.tiles{grid-template-columns:1fr 1fr}}
+.sql div.open{display:block;white-space:pre-wrap}.sql .det,.tag{font-family:Atkinson,sans-serif}
+.tag{display:block;font-size:14px;font-weight:600;margin-top:4px;color:var(--del)}.tag.hold{color:var(--mod)}
+.bar{display:inline-block;width:60px;height:6px;border-radius:3px;background:var(--hover);margin-left:10px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+tr.hit td{background:color-mix(in srgb,var(--del) 8%,var(--panel))}
+@media(max-width:1100px){.tiles{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html" class="on">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
-<main>
-  <div class="top"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><div id="info"></div></div>
+<script src="common.js"></script>
+<main class="wide">
+  <div class="page"><div><h1>Monitor</h1><p>What the server is doing right now.</p></div></div>
+  <div class="src"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><div id="info"></div></div>
   <div id="err" class="err" role="alert" hidden></div>
   <div class="tiles" id="tiles"></div>
   <div class="tabs" role="tablist" id="tabs">
@@ -46,12 +49,11 @@ tr.hit td{background:#241a1c}
 </main>
 
 <dialog id="stop"><form method="dialog">
-  <h3 id="sTitle"></h3><p class="hint" id="sText" style="font-size:13px"></p>
+  <h3 id="sTitle"></h3><p class="hint" id="sText"></p>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Back</button><button class="danger" id="sGo"></button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 const EVERY = 2000, SPAN = 300000; // five minutes of history
 const conn = $('conn'); conn.value = sessionStorage.getItem('pgtool.m.conn') || '';
@@ -92,19 +94,23 @@ function take(s) {
 }
 function tiles() {
   const t = last.stats, p = points[points.length - 1];
-  $('info').textContent = `PostgreSQL ${t.version}  ·  ${size(t.size)}  ·  up ${dur((new Date(t.time) - new Date(t.started)) / 1000)}  ·  ${num(t.deadlocks)} deadlocks since the last statistics reset`;
+  const f = facts(['PostgreSQL', t.version], ['Size', size(t.size)], ['Running for', dur((new Date(t.time) - new Date(t.started)) / 1000)], ['Deadlocks', num(t.deadlocks)]);
+  f.lastChild.title = 'Since the last statistics reset'; $('info').replaceChildren(f);
   const hit = [...points].reverse().find(x => x.hit !== null);
   const data = [
-    ['Connections', String(t.connections), ` of ${t.max_connections}`, null, t.connections > t.max_connections * .85 ? '⚠ close to the limit' : 'whole server'],
+    ['Connections', String(t.connections), ` of ${t.max_connections}`, null, t.connections > t.max_connections * .85 ? 'Close to the limit' : 'Whole server'],
     ['Active queries', String(p.active), '', ['active', v => String(v), 0], ''],
     ['Transactions', p.tps === null ? '–' : num(p.tps), ' per second', ['tps', v => num(v) + '/s', 0], ''],
     ['Cache hit rate', hit ? hit.hit.toFixed(1) : '–', hit ? ' %' : '', ['hit', v => v.toFixed(1) + ' %', 0, 100], ''],
   ];
   const box = $('tiles');
-  if (!box.children.length) data.forEach(d => { const c = el('div', 'card tile'); c.append(el('label', null, d[0]), el('div', 'v'), el('div', 'sub')); if (d[3]) c.append(spark()); box.append(c); });
+  if (!box.children.length) data.forEach(d => { const c = el('div', 'card tile'); c.append(el('div', 'label', d[0]), el('div', 'v'), el('div', 'sub')); if (d[3]) c.append(spark()); else { const m = el('div', 'fill'); m.append(el('i')); c.append(m); } box.append(c); });
   data.forEach((d, i) => {
     const c = box.children[i], v = c.children[1]; v.replaceChildren(d[1], el('small', null, d[2]));
-    if (d[3]) { c.children[3].plot(...d[3]); if (!c.matches(':hover')) c.children[2].textContent = 'last 5 minutes'; } else c.children[2].textContent = d[4];
+    if (d[3]) { c.children[3].plot(...d[3]); if (!c.matches(':hover')) c.children[2].textContent = 'Last 5 minutes'; } else {
+      const share = t.connections / t.max_connections, m = c.children[3]; c.children[2].textContent = d[4];
+      m.firstChild.style.width = Math.min(100, 100 * share) + '%'; m.classList.toggle('hot', share > .85);
+    }
   });
 }
 // spark is a one series line. Pointing at it shows the value and time below
@@ -112,25 +118,31 @@ function tiles() {
 function spark() {
   const NS = 'http://www.w3.org/2000/svg', W = 240, H = 44, mk = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const s = mk('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  const base = mk('line', { x1: 0, x2: W, y1: H, y2: H, stroke: '#262b36', 'vector-effect': 'non-scaling-stroke' });
-  const line = mk('path', { fill: 'none', stroke: '#4f8cff', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
-  const cross = mk('line', { y1: 0, y2: H, stroke: '#8a92a6', 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
-  s.append(base, line, cross);
+  const base = mk('line', { x1: 0, x2: W, y1: H, y2: H, class: 'sb', 'vector-effect': 'non-scaling-stroke' });
+  const line = mk('path', { class: 'sl', 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
+  const cross = mk('line', { y1: 0, y2: H, class: 'sc', 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
+  const area = mk('path', { class: 'sf' });
+  s.append(area, base, line, cross);
   let key, fmt; const x = i => W * (1 - (points[points.length - 1].at - points[i].at) / SPAN);
   s.plot = (k, f, lo, hi) => {
     key = k; fmt = f;
-    const top = hi || Math.max(1, ...points.map(p => p[k] || 0)) * 1.05; let d = '', pen = false;
-    points.forEach((p, i) => { if (p[k] === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${(H - H * (p[k] - lo) / (top - lo)).toFixed(1)}`; pen = true; });
-    line.setAttribute('d', d);
+    const top = hi || Math.max(1, ...points.map(p => p[k] || 0)) * 1.05; let d = '', a = '', pen = false, end;
+    const close = () => { if (pen) a += `L${end} ${H}Z`; pen = false; };
+    points.forEach((p, i) => {
+      if (p[k] === null) { close(); return; }
+      const px = x(i).toFixed(1), at = `${px} ${(H - H * (p[k] - lo) / (top - lo)).toFixed(1)}`;
+      d += (pen ? 'L' : 'M') + at; a += (pen ? 'L' : `M${px} ${H}L`) + at; pen = true; end = px;
+    });
+    close(); line.setAttribute('d', d); area.setAttribute('d', a);
   };
   s.addEventListener('pointermove', e => {
     const r = s.getBoundingClientRect(), at = (e.clientX - r.left) / r.width * W;
     let i = 0; points.forEach((_, k) => { if (Math.abs(x(k) - at) < Math.abs(x(i) - at)) i = k; });
     const p = points[i], ok = p && p[key] !== null && Math.abs(x(i) - at) < 8; cross.setAttribute('visibility', ok ? 'visible' : 'hidden');
     if (ok) { cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); }
-    s.previousSibling.textContent = ok ? `${fmt(p[key])} at ${new Date(p.at).toLocaleTimeString()}` : 'no data here';
+    s.previousSibling.textContent = ok ? `${fmt(p[key])} at ${new Date(p.at).toLocaleTimeString()}` : 'No data here';
   });
-  s.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); s.previousSibling.textContent = 'last 5 minutes'; });
+  s.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); s.previousSibling.textContent = 'Last 5 minutes'; });
   return s;
 }
 
@@ -145,7 +157,7 @@ const tr = (cells, cls) => { const r = el('tr', cls); cells.forEach(c => r.appen
 const td = (v, cls) => { const c = el('td', cls); c.append(v); return c; };
 const n = v => td(v, 'n');
 function sqlCell(id, text, ...extra) {
-  const c = el('td', 'sql'), d = el('div', openSql.has(id) ? 'open' : null, text.trim() || '–'); d.title = 'Click to show all of it';
+  const c = el('td', 'sql'), d = el('div', openSql.has(id) ? 'open' : null); d.append(sqlText(text.trim() || '–')); d.title = 'Click to show all of it';
   d.onclick = () => { if (String(getSelection())) return; if (!openSql.delete(id)) openSql.add(id); d.classList.toggle('open'); };
   c.append(d, ...extra); return c;
 }
@@ -159,8 +171,8 @@ function draw() {
   $('idleN').textContent = hidden ? `${hidden} idle session${hidden === 1 ? '' : 's'} hidden` : '';
   table([['PID', 'n'], ['User'], ['Database'], ['State'], ['For', 'n'], ['Transaction', 'n'], ['Query'], ['']], list.map(s => {
     const tags = [];
-    if (s.blocks) tags.push(el('span', 'tag hold', `⚠ blocks ${s.blocks} other session${s.blocks === 1 ? '' : 's'}`));
-    if (s.blocked_by.length) tags.push(el('span', 'tag', `⏳ waits for ${[...new Set(s.blocked_by)].join(', ')}: ${s.waits_for || 'a lock'}`));
+    if (s.blocks) tags.push(el('span', 'tag hold', `Blocks ${s.blocks} other session${s.blocks === 1 ? '' : 's'}`));
+    if (s.blocked_by.length) tags.push(el('span', 'tag', `Waits for ${[...new Set(s.blocked_by)].join(', ')}: ${s.waits_for || 'a lock'}`));
     const who = td(s.user); if (s.app) who.append(el('div', 'det', s.app)); if (s.client) who.append(el('div', 'det', s.client));
     const st = td(s.state || 'hidden'); if (s.wait && !s.blocked_by.length) st.append(el('div', 'det', s.wait));
     const act = el('td', 'nw'); act.style.textAlign = 'right';

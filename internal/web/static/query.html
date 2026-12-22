@@ -3,56 +3,55 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · query</title>
+<title>Query · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-main{max-width:none;display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;align-items:start}
-aside{position:sticky;top:16px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 32px)}
-#tables{overflow:auto;padding:4px 0;min-height:60px}
-#tables button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:0;padding:4px 12px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
-#tables button:hover,#tables button:focus-visible{background:#1c2029;outline:none}
-#tables button.col{padding-left:30px;color:var(--mute)}#tables .ty{color:#667089}
-.ed{position:relative;border:1px solid var(--line);border-radius:10px;background:#0c0e12;height:220px;min-height:90px;resize:vertical;overflow:hidden}
-.ed:focus-within{border-color:var(--acc)}
-.ed pre,.ed textarea{position:absolute;inset:0;margin:0;padding:12px;border:0;background:none;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow:auto;tab-size:2;letter-spacing:0}
+main{max-width:none;display:grid;grid-template-columns:270px minmax(0,1fr);gap:24px;align-items:start;padding-top:24px}
+aside{position:sticky;top:24px;display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 48px)}
+#tables{overflow:auto;padding:6px 0;min-height:60px}
+#tables button{display:block;width:100%;min-height:0;text-align:left;background:none;border:0;border-radius:0;padding:4px 14px;font:13.5px/1.5 var(--mono);overflow-wrap:anywhere}
+#tables button:hover{background:var(--hover)}#tables button:focus-visible{outline-offset:-2px}
+#tables button.col{padding-left:33px}#tables .ty{color:var(--mute)}
+.ed{position:relative;border:1px solid var(--edge);border-radius:10px;background:var(--panel);height:240px;min-height:90px;resize:vertical;overflow:hidden}
+.ed:focus-within{outline:2px solid var(--acc);outline-offset:-1px;border-color:var(--acc)}
+.ed pre,.ed textarea{position:absolute;inset:0;margin:0;padding:14px;border:0;border-radius:0;background:none;font:14px/1.55 var(--mono);white-space:pre;overflow:auto;tab-size:2;letter-spacing:0;overflow-wrap:normal}
 .ed pre{pointer-events:none;overflow:hidden;color:var(--text)}
-.ed textarea{color:transparent;caret-color:var(--text);resize:none;width:100%;height:100%;outline:none}
-.ed textarea::selection{background:#4f8cff55}
-.k{color:#7aa7ff}.s{color:#7fce8f}.c{color:#7d879c}.n{color:#e0b060}
-.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.bar .sp{flex:1}.bar label{display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;margin:0;color:var(--text)}
-.bar label.on{color:var(--del)}
-#status{font-size:13px;color:var(--mute)}
-.rh{display:flex;gap:10px;align-items:center;margin:18px 0 8px;color:var(--mute);font-size:13px}.rh .sp{flex:1}
+.ed textarea,.ed textarea:focus{color:transparent;caret-color:var(--text);resize:none;width:100%;height:100%;outline:none}
+.ed textarea::selection{background:color-mix(in srgb,var(--acc) 32%,transparent)}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:14px 0}
+.bar .sp{flex:1}.bar .check{margin:0}.bar .check.on{color:var(--del);font-weight:600}
+.rh{display:flex;gap:8px;align-items:center;margin:20px 0 10px;color:var(--mute)}.rh .sp{flex:1}
 .grid{overflow:auto;max-height:60vh;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-.grid table{width:auto;min-width:100%;border-collapse:separate;border-spacing:0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-.grid th{position:sticky;top:0;background:#1c2029;color:var(--text);white-space:nowrap}
+.grid table{width:auto;min-width:100%;border-collapse:separate;border-spacing:0;font:13.5px/1.5 var(--mono)}
+.grid th{position:sticky;top:0;color:var(--text);white-space:nowrap}.grid td{padding-block:7px}
 .grid td{white-space:pre;max-width:420px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.grid tr:hover td{background:#1c2029}
-.grid td.null{color:#667089;font-style:italic}.grid .num{text-align:right}
-.ntc{color:var(--mod);font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;margin-top:12px}
-#cell pre,.hsql{max-height:50vh;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.grid tr:hover td{background:var(--hover)}.grid tr:last-child td{border:0}
+.grid td.null{color:var(--mute);font-style:italic}.grid .num{text-align:right}
+.ntc{color:var(--mod);font:13.5px/1.5 var(--mono);white-space:pre-wrap;margin-top:12px}
+#cell pre{max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
 #hist,#cell{width:min(820px,calc(100vw - 32px))}
-#hlist{max-height:60vh;overflow:auto;margin-top:12px}
-#hlist button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:9px 6px}
-#hlist button:hover{background:#1c2029}
-#hlist code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:4.6em;overflow:hidden}
-@media(max-width:800px){main{grid-template-columns:minmax(0,1fr)}aside{position:static}#tables{max-height:180px}}
+#hlist{max-height:56vh;overflow:auto;margin-top:12px}
+#hlist button{display:block;width:100%;text-align:left;font-weight:400;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 8px}
+#hlist button:hover{background:var(--hover)}#hlist button:focus-visible{outline-offset:-2px}
+#hlist code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:4.6em;overflow:hidden}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}aside{position:static}#tables{max-height:180px}}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html" class="on">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
   <aside>
+    <h1>Query</h1>
     <div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
     <input type="text" id="filter" placeholder="Filter tables and columns" aria-label="Filter tables and columns">
-    <div id="tables" class="card" style="padding:4px 0"></div>
+    <div id="tables" class="card"></div>
   </aside>
   <section>
     <div class="ed"><pre id="hl" aria-hidden="true"></pre><textarea id="sql" aria-label="SQL" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>
     <div class="bar">
       <button class="primary" id="run">Run</button><button id="cancel" hidden>Cancel</button>
-      <label id="wl"><input type="checkbox" id="write"> Allow writes</label>
+      <label id="wl" class="check"><input type="checkbox" id="write"> Allow writes</label>
       <span id="status" role="status"></span><span class="sp"></span>
       <button id="history">History</button>
     </div>
@@ -68,7 +67,6 @@ aside{position:sticky;top:16px;display:flex;flex-direction:column;gap:10px;max-h
   <p class="hint">Kept on this computer, newest 500. Queries that mention a password are not saved.</p>
   <div class="actions"><button id="hclear">Clear history</button><button id="hclose">Close</button></div></dialog>
 
-<script src="common.js"></script>
 <script>
 const sql = $('sql'), hl = $('hl'), conn = $('conn');
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -77,21 +75,8 @@ sql.value = sessionStorage.getItem('pgtool.q.sql') || '';
 let running = null, tables = [], opened = new Set();
 
 // ---- editor: a transparent textarea over a highlighted copy of its text
-const KW = new Set(('select from where and or not null is in like ilike between exists case when then else end as on using join left right full inner outer cross lateral natural ' +
-  'group by order having limit offset fetch first next rows only distinct all union intersect except with recursive insert into values update set delete returning conflict do nothing ' +
-  'create alter drop table view materialized index sequence schema type function procedure trigger extension database role if replace temp temporary unique primary key foreign references check constraint default generated always identity ' +
-  'add column rename to begin commit rollback savepoint transaction read write explain analyze vacuum refresh truncate grant revoke copy asc desc nulls last over partition window filter true false cast call show reset language returns declare cascade restrict').split(' '));
-const TOK = /(--[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|(\$([A-Za-z_]\w*)?\$[\s\S]*?(?:\$\3\$|$)|[eE]?'(?:[^']|'')*(?:'|$))|("(?:[^"]|"")*(?:"|$))|(\b\d[\w.]*)|([A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*)/g;
 function paint() {
-  const t = sql.value, f = document.createDocumentFragment(); let at = 0;
-  // Colouring is optional; very long scripts stay responsive without it.
-  if (t.length < 200000) for (const m of t.matchAll(TOK)) {
-    const c = m[1] ? 'c' : m[2] ? 's' : m[5] ? 'n' : m[6] && KW.has(m[6].toLowerCase()) ? 'k' : '';
-    if (!c) continue;
-    f.append(t.slice(at, m.index), el('span', c, m[0])); at = m.index + m[0].length;
-  }
-  f.append(t.slice(at) + '\n');
-  hl.replaceChildren(f); scroll();
+  hl.replaceChildren(sqlText(sql.value), '\n'); scroll();
 }
 const scroll = () => { hl.scrollTop = sql.scrollTop; hl.scrollLeft = sql.scrollLeft; };
 sql.addEventListener('scroll', scroll);
@@ -139,7 +124,7 @@ function mark(text, pos) {
   const word = /^[\w$]+|^[\s\S]/.exec(sql.value.slice(at));
   sql.focus(); sql.setSelectionRange(at, at + (word ? word[0].length : 0));
   marked = range(); label();
-  sql.scrollTop = Math.max(0, sql.value.slice(0, at).split('\n').length * 20 - 80);
+  sql.scrollTop = Math.max(0, sql.value.slice(0, at).split('\n').length * 21.7 - 80);
 }
 
 const NUM = new Set([20, 21, 23, 26, 700, 701, 1700, 790]);
@@ -234,7 +219,7 @@ function drawHistory() {
   const f = $('hfind').value.toLowerCase(), box = $('hlist');
   const list = entries.filter(e => (e.sql + ' ' + e.conn).toLowerCase().includes(f));
   box.replaceChildren(...list.map(e => {
-    const b = el('button'); b.append(el('code', null, e.sql.trim()));
+    const b = el('button'); const code = el('code'); code.append(sqlText(e.sql.trim())); b.append(code);
     b.append(el('span', 'det', `${new Date(e.time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}  ·  ${e.conn}  ·  ${e.error ? 'failed' : e.ms + ' ms'}`));
     b.onclick = () => { $('hist').close(); sql.focus(); sql.select(); insert(e.sql); };
     return b;

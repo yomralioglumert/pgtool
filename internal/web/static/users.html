@@ -3,25 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pgtool · users</title>
+<title>Users · pgtool</title>
+<link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 <style>
-#users td:last-child{text-align:right;white-space:nowrap}
-#users{overflow-x:auto}#users td{white-space:nowrap}#users select{width:auto;padding:5px 8px}
-#log{overflow-x:auto}#log td{vertical-align:top}#log td:nth-child(-n+3){white-space:nowrap}
-#log td:last-child{overflow-wrap:anywhere;font:12px/1.5 ui-monospace,monospace;min-width:260px}
+#users,#log{overflow-x:auto}#users td{white-space:nowrap}#users td:last-child{text-align:right}#users select{width:auto;min-height:34px;padding-block:4px}
+#log td{vertical-align:top}#log td:nth-child(-n+3){white-space:nowrap}
+#log td:last-child{overflow-wrap:anywhere;font:13.5px/1.5 var(--mono);min-width:260px}
 .bad{color:var(--del)}
 </style>
 </head>
 <body>
-<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="health.html">Health</a><a href="connections.html">Connections</a></nav></header>
+<script src="common.js"></script>
 <main>
+  <div class="page"><div><h1>Users</h1><p>Viewers see diffs, backups, migrations and monitoring. Editors also run SQL, syncs, migrations, backups and restores on saved connections. Admins also manage connections, storages and users.</p></div><div class="do"><button class="primary" id="add">Add user</button></div></div>
   <div id="err" class="err" role="alert" hidden></div>
-  <h2 style="margin-top:4px">Users<span class="sp"></span><button class="primary sm" id="add">Add user</button></h2>
-  <p class="note">Viewers see diffs, backups, migrations and monitoring. Editors also run SQL, syncs, migrations, backups and restores on saved connections. Admins also manage connections, storages and users.</p>
-  <div id="users" class="card" style="padding:0"></div>
+  <div id="users" class="card flush rows"></div>
   <h2>Activity<small>last 500 events</small><span class="sp"></span><button class="sm" id="reload">Refresh</button></h2>
-  <div id="log" class="card" style="padding:0"></div>
+  <div id="log" class="card flush"></div>
 </main>
 
 <dialog id="addDlg"><form method="dialog">
@@ -41,12 +40,11 @@
 </form></dialog>
 
 <dialog id="del"><form method="dialog">
-  <h3 id="dTitle"></h3><p class="hint" style="font-size:13px">They are signed out at once. Their entries in the activity log stay.</p>
+  <h3 id="dTitle"></h3><p class="hint">They are signed out at once. Their entries in the activity log stay.</p>
   <div class="err" role="alert" hidden></div>
   <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger">Remove</button></div>
 </form></dialog>
 
-<script src="common.js"></script>
 <script>
 async function refresh() {
   let us, log;
@@ -66,7 +64,7 @@ async function refresh() {
       $('dTitle').textContent = `Remove ${u.name}?`;
       dialog('del', () => call('/api/users/delete', { name: u.name }));
     }));
-    tr.append(el('td', null, u.name + (u.name === me ? ' (you)' : '')), role, el('td', 'det', 'since ' + new Date(u.created).toLocaleDateString([], { dateStyle: 'medium' })), act);
+    tr.append(el('td', 'name', u.name + (u.name === me ? ' (you)' : '')), role, el('td', 'det', 'since ' + new Date(u.created).toLocaleDateString([], { dateStyle: 'medium' })), act);
     t.append(tr);
   });
   $('users').replaceChildren(t);
