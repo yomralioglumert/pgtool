@@ -50,6 +50,7 @@ func parseName(job, name string) (File, bool) {
 // Job is a configured backup with its storage opened.
 type Job struct {
 	Name string
+	cfg  *config.Config
 	conf config.Backup
 	st   storage
 }
@@ -67,7 +68,7 @@ func OpenJob(c *config.Config, name string) (*Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("storage %s: %w", b.Storage, err)
 	}
-	return &Job{Name: name, conf: b, st: st}, nil
+	return &Job{Name: name, cfg: c, conf: b, st: st}, nil
 }
 
 // List returns the job's backups, newest first.
@@ -153,15 +154,11 @@ type Result struct {
 // Run makes one backup and then applies the retention rules. progress gets
 // the number of bytes written so far.
 func (j *Job) Run(ctx context.Context, progress func(int64)) (*Result, error) {
-	conn, err := config.Expand(j.conf.URL)
+	ci, err := j.cfg.BackupConn(j.conf)
 	if err != nil {
 		return nil, err
 	}
-	ci, err := parseConninfo(conn)
-	if err != nil {
-		return nil, err
-	}
-	pass, err := config.Expand(j.conf.Passphrase)
+	pass, err := config.Secret(j.conf.Passphrase)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +208,7 @@ func (j *Job) Run(ctx context.Context, progress func(int64)) (*Result, error) {
 	return res, nil
 }
 
-func dump(ctx context.Context, t toolset, ci conninfo, pass string, w io.Writer) error {
+func dump(ctx context.Context, t toolset, ci pg.Conninfo, pass string, w io.Writer) error {
 	out := w
 	var enc io.WriteCloser
 	if pass != "" {
@@ -224,7 +221,7 @@ func dump(ctx context.Context, t toolset, ci conninfo, pass string, w io.Writer)
 		}
 		out = enc
 	}
-	arg, env := ci.forTool()
+	arg, env := ci.ForTool()
 	cmd := t.cmd(ctx, "pg_dump", env, "--format=custom", "--no-password", "--dbname="+arg)
 	var errOut tail
 	cmd.Stdout, cmd.Stderr = out, &errOut
@@ -279,11 +276,10 @@ func (j *Job) prune(ctx context.Context) ([]string, error) {
 // fetch downloads and decrypts a backup into a private temp file. The whole
 // file is checked before a restore writes anything to a database.
 func (j *Job) fetch(ctx context.Context, f File, pass string, progress func(int64)) (file string, cleanup func(), err error) {
-	if pass == "" {
-		pass = j.conf.Passphrase
-	}
-	if pass, err = config.Expand(pass); err != nil {
-		return "", nil, err
+	if pass == "" && f.Encrypted {
+		if pass, err = config.Secret(j.conf.Passphrase); err != nil {
+			return "", nil, err
+		}
 	}
 	if f.Encrypted && pass == "" {
 		return "", nil, errors.New("this backup is encrypted: a passphrase is required")
@@ -359,10 +355,8 @@ func (j *Job) Verify(ctx context.Context, f File, pass string, progress func(int
 // CleanError drops connection secrets that a tool might have echoed.
 func (j *Job) CleanError(err error) string {
 	msg := err.Error()
-	if conn, e := config.Expand(j.conf.URL); e == nil {
-		if ci, e := parseConninfo(conn); e == nil && len(ci["password"]) > 3 {
-			msg = strings.ReplaceAll(msg, ci["password"], "***")
-		}
+	if ci, e := j.cfg.BackupConn(j.conf); e == nil && len(ci["password"]) > 3 {
+		msg = strings.ReplaceAll(msg, ci["password"], "***")
 	}
 	return msg
 }

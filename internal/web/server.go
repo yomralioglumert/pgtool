@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yomralioglumert/pgtool/internal/backup"
+	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/engine"
 )
 
@@ -27,6 +28,7 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	sub, _ := fs.Sub(static, "static")
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 	mux.HandleFunc("POST /api/run", runHandler)
+	connRoutes(mux)
 	backupRoutes(mux, m)
 	return guard(mux, password)
 }
@@ -83,6 +85,14 @@ func runHandler(w http.ResponseWriter, r *http.Request) {
 	var opt engine.Options
 	if !readJSON(w, r, &opt) {
 		return
+	}
+	for _, s := range []*string{&opt.From, &opt.To} {
+		v, err := config.ResolveConn(*s)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		*s = v
 	}
 	var logs []string
 	rep, err := engine.Run(r.Context(), opt, func(s string) { logs = append(logs, s) })

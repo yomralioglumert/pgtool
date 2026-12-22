@@ -34,9 +34,17 @@ th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}th{co
 td.n{font-variant-numeric:tabular-nums;text-align:right}th.n{text-align:right}
 .empty{color:var(--mute);padding:10px}
 .pill{font-size:11px;padding:2px 8px;border-radius:99px;background:#232838;color:var(--mute)}
-dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:460px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;width:min(520px,calc(100vw - 32px))}
 dialog::backdrop{background:#0009}
 @media(max-width:800px){.conns{grid-template-columns:1fr}.opts{grid-template-columns:1fr 1fr}}
 nav{display:flex;gap:4px;margin-left:14px}
 nav a{color:var(--mute);text-decoration:none;padding:5px 11px;border-radius:7px}
 nav a:hover{color:var(--text)}nav a.on{background:#232838;color:var(--text)}
+button.sm{padding:5px 10px;font-size:13px}
+dialog h3{margin:0 0 14px}
+.f{margin-bottom:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.hint{color:var(--mute);font-size:12px;margin-top:5px}
+h2 .sp{flex:1}
+select.pick{margin-bottom:6px}select.pick.on{margin-bottom:0}
+.note{color:var(--mute);font-size:13px;margin:0 0 12px}
+[hidden]{display:none!important}

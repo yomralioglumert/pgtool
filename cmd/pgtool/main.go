@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/datasync"
 	"github.com/yomralioglumert/pgtool/internal/engine"
 	"github.com/yomralioglumert/pgtool/internal/schemadiff"
@@ -28,13 +29,15 @@ const usage = `pgtool - fast PostgreSQL diff, sync & backup
 Usage:
   pgtool diff  --from URL --to URL [flags]   show schema and data differences
   pgtool sync  --from URL --to URL [flags]   make the databases match
+  pgtool conn    add|list|test|remove        saved connections, passwords in the system keychain
   pgtool storage add|list|remove             where backups are kept (local disk, S3, R2)
   pgtool backup  add|remove|run|list|verify  back up databases
   pgtool restore JOB [FILE] [flags]          restore a backup
   pgtool serve [--addr 127.0.0.1:8080]       start the web UI and the backup scheduler
   pgtool version
 
-Connection strings can also come from PGTOOL_FROM and PGTOOL_TO.
+Every connection string can be a saved connection: @name or @name/database.
+--from and --to can also come from PGTOOL_FROM and PGTOOL_TO.
 Run "pgtool <command> -h" for the flags of a command.
 
 Exit codes for diff: 0 no differences, 1 differences found, 2 error.
@@ -59,6 +62,8 @@ func main() {
 		code, err = cmdDiffSync(ctx, os.Args[2:], false)
 	case "sync":
 		code, err = cmdDiffSync(ctx, os.Args[2:], true)
+	case "conn":
+		err = cmdConn(ctx, os.Args[2:])
 	case "storage":
 		err = cmdStorage(ctx, os.Args[2:])
 	case "backup":
@@ -91,8 +96,8 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	var o engine.Options
 	var include, exclude multi
 	var mode string
-	fs.StringVar(&o.From, "from", os.Getenv("PGTOOL_FROM"), "source connection string (side A)")
-	fs.StringVar(&o.To, "to", os.Getenv("PGTOOL_TO"), "target connection string (side B)")
+	fs.StringVar(&o.From, "from", os.Getenv("PGTOOL_FROM"), "source connection string or @name (side A)")
+	fs.StringVar(&o.To, "to", os.Getenv("PGTOOL_TO"), "target connection string or @name (side B)")
 	fs.StringVar(&mode, "mode", "one-way", "one-way (from -> to) or two-way")
 	fs.StringVar(&o.Conflict, "conflict", "from", "two-way: who wins when both sides changed: from | to | skip | newer:<column>")
 	schemaOnly := fs.Bool("schema-only", false, "only schema")
@@ -115,6 +120,13 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	o.Mode = datasync.Mode(mode)
 	o.Schema, o.Data = !*dataOnly, !*schemaOnly
 	o.Include, o.Exclude = include, exclude
+	for _, s := range []*string{&o.From, &o.To} {
+		v, err := config.ResolveConn(*s)
+		if err != nil {
+			return 2, err
+		}
+		*s = v
+	}
 
 	log := func(s string) {
 		if !*quiet && !*asJSON && !*sqlOnly {

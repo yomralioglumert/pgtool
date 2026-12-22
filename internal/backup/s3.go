@@ -39,7 +39,7 @@ const (
 func newS3(s config.Storage) (*s3Storage, error) {
 	fields := []*string{&s.Endpoint, &s.Region, &s.Bucket, &s.Prefix, &s.AccessKey, &s.SecretKey}
 	for _, f := range fields {
-		v, err := config.Expand(*f)
+		v, err := config.Secret(*f)
 		if err != nil {
 			return nil, err
 		}

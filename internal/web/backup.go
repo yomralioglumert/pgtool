@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -16,6 +17,7 @@ import (
 type jobView struct {
 	Name      string     `json:"name"`
 	Conn      string     `json:"conn"`
+	Profile   string     `json:"profile,omitempty"` // @name, when the job uses a saved connection
 	Storage   string     `json:"storage"`
 	Schedule  string     `json:"schedule"`
 	Encrypted bool       `json:"encrypted"`
@@ -69,8 +71,11 @@ func backupRoutes(mux *http.ServeMux, m *backup.Manager) {
 		}
 		jobs, stores := []jobView{}, []storageView{}
 		for n, b := range c.Backups {
-			v := jobView{Name: n, Conn: backup.RedactConn(b.URL), Storage: b.Storage, Schedule: b.Schedule,
+			v := jobView{Name: n, Conn: c.Display(b.URL), Storage: b.Storage, Schedule: b.Schedule,
 				Encrypted: b.Passphrase != "", KeepLast: b.KeepLast, KeepDays: b.KeepDays, Op: m.Op(n)}
+			if strings.HasPrefix(b.URL, "@") {
+				v.Profile = b.URL
+			}
 			if b.Schedule != "" {
 				if s, err := cron.ParseStandard(b.Schedule); err == nil {
 					if t := s.Next(time.Now()); !t.IsZero() {
@@ -133,7 +138,10 @@ func backupRoutes(mux *http.ServeMux, m *backup.Manager) {
 		}
 		reply(w, config.Update(func(c *config.Config) error {
 			old := c.Backups[in.Name]
-			in.URL = cmp.Or(in.URL, old.URL)
+			in.Password = ""
+			if in.URL == "" {
+				in.URL, in.Password = old.URL, old.Password
+			}
 			if !in.Encrypt {
 				in.Passphrase = ""
 			} else if in.Passphrase = cmp.Or(in.Passphrase, old.Passphrase); in.Passphrase == "" {
@@ -143,7 +151,8 @@ func backupRoutes(mux *http.ServeMux, m *backup.Manager) {
 			if err := c.Validate(); err != nil {
 				return err
 			}
-			return backup.CheckConn(in.URL)
+			_, err := c.Conn(in.URL)
+			return err
 		}))
 	})
 

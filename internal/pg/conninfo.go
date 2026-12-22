@@ -1,4 +1,4 @@
-package backup
+package pg
 
 import (
 	"errors"
@@ -8,16 +8,17 @@ import (
 	"strings"
 )
 
-// conninfo holds libpq keywords. pg_dump gets it as a keyword string without
+// Conninfo holds libpq keywords. pg_dump gets it as a keyword string without
 // the password, which would otherwise be visible in the process list.
-type conninfo map[string]string
+type Conninfo map[string]string
 
 // Pool settings that pgx accepts but libpq rejects.
 var pgxOnly = []string{"statement_cache_capacity", "description_cache_capacity",
 	"default_query_exec_mode", "min_read_buffer_size"}
 
-func parseConninfo(s string) (conninfo, error) {
-	var c conninfo
+// ParseConninfo reads a postgres:// URL or a keyword=value string.
+func ParseConninfo(s string) (Conninfo, error) {
+	var c Conninfo
 	var err error
 	if strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://") {
 		c, err = parseURI(s)
@@ -38,7 +39,7 @@ func parseConninfo(s string) (conninfo, error) {
 	return c, nil
 }
 
-func parseURI(s string) (conninfo, error) {
+func parseURI(s string) (Conninfo, error) {
 	// Hosts are split by hand: net/url rejects libpq's "h1:1,h2:2" form.
 	i := strings.Index(s, "://") + 3
 	end := len(s)
@@ -55,7 +56,7 @@ func parseURI(s string) (conninfo, error) {
 		// url.Error quotes the input, which holds the password.
 		return nil, errors.New("invalid connection URL (special characters in the password must be percent-encoded)")
 	}
-	c := conninfo{}
+	c := Conninfo{}
 	set := func(k, v string) {
 		if v != "" {
 			c[k] = v
@@ -95,8 +96,8 @@ func parseURI(s string) (conninfo, error) {
 	return c, nil
 }
 
-func parseKeywords(s string) (conninfo, error) {
-	c := conninfo{}
+func parseKeywords(s string) (Conninfo, error) {
+	c := Conninfo{}
 	for s = strings.TrimSpace(s); s != ""; s = strings.TrimSpace(s) {
 		i := strings.IndexByte(s, '=')
 		if i <= 0 {
@@ -132,7 +133,7 @@ func parseKeywords(s string) (conninfo, error) {
 }
 
 // String renders the keywords; pgx and libpq both read this form.
-func (c conninfo) String() string {
+func (c Conninfo) String() string {
 	keys := make([]string, 0, len(c))
 	for k := range c {
 		keys = append(keys, k)
@@ -146,8 +147,9 @@ func (c conninfo) String() string {
 	return strings.TrimSpace(b.String())
 }
 
-func (c conninfo) with(k, v string) conninfo {
-	n := conninfo{k: v}
+// With returns a copy with one keyword changed.
+func (c Conninfo) With(k, v string) Conninfo {
+	n := Conninfo{k: v}
 	for ck, cv := range c {
 		if ck != k {
 			n[ck] = cv
@@ -156,9 +158,9 @@ func (c conninfo) with(k, v string) conninfo {
 	return n
 }
 
-// forTool splits c into a printable argument and the environment with secrets.
-func (c conninfo) forTool() (arg string, env []string) {
-	pub := conninfo{}
+// ForTool splits c into a printable argument and the environment with secrets.
+func (c Conninfo) ForTool() (arg string, env []string) {
+	pub := Conninfo{}
 	for k, v := range c {
 		if k == "password" {
 			env = append(env, "PGPASSWORD="+v)
@@ -167,4 +169,13 @@ func (c conninfo) forTool() (arg string, env []string) {
 		pub[k] = v
 	}
 	return pub.String(), env
+}
+
+// Display shows where c points, without the password.
+func (c Conninfo) Display() string {
+	host := c["host"]
+	if p := c["port"]; p != "" {
+		host += ":" + p
+	}
+	return c["user"] + "@" + host + "/" + c["dbname"]
 }

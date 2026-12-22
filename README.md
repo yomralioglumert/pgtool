@@ -40,7 +40,7 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 
 | Bayrak | Açıklama |
 |---|---|
-| `--from`, `--to` | Bağlantı cümleleri (veya `PGTOOL_FROM`, `PGTOOL_TO`) |
+| `--from`, `--to` | Bağlantı cümlesi veya `@profil` (ya da `PGTOOL_FROM`, `PGTOOL_TO`) |
 | `--mode one-way\|two-way` | Tek yönlü (A → B) veya çift yönlü |
 | `--conflict from\|to\|skip\|newer:<kolon>` | Çift yönde iki tarafta da değişmiş satır/şema için kim kazanır |
 | `--schema-only`, `--data-only` | Sadece şema veya sadece veri |
@@ -63,6 +63,25 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 - Sadece bir tarafta olan nesne/satır diğer tarafa kopyalanır.
 - İki tarafta da olup farklı olanlar `--conflict` ile çözülür: `from` (A kazanır), `to` (B kazanır), `skip` (dokunma, raporla), `newer:<kolon>` (o kolondaki zaman/sayı değeri büyük olan kazanır; şema farkları için `skip` gibi davranır).
 - **Silme yapılmaz**: durum tutmadan "B'de silinmiş satır" ile "A'ya yeni eklenmiş satır" ayırt edilemez. Bu yüzden `--drop` ve `--delete` sadece tek yönde çalışır.
+
+## Bağlantı profilleri
+
+```bash
+pgtool conn add prod postgres://user@host:5432/app    # parolayı sorar, ekranda göstermez
+pgtool conn add dev  postgres://user:pass@localhost/app
+pgtool conn list
+pgtool conn test prod
+
+pgtool diff --from @prod --to @dev                    # bağlantı cümlesi istenen her yerde @isim
+pgtool backup add prod --url @prod/baska_db --storage r2   # aynı sunucuda başka veritabanı
+```
+
+Web arayüzünde **Connections** sayfasından yönetilir; diff, yedekleme ve geri yükleme formlarında listeden seçilir.
+
+Parolalar sistemin anahtar zincirinde durur: macOS Keychain, Windows Credential Manager veya Linux Secret Service. Yedekleme parolaları, şifreleme parolaları ve S3 anahtarları da oraya yazılır. Önceki sürümden kalan düz metin parolalar, ayarlarda ilk değişiklik kaydedildiğinde kendiliğinden taşınır.
+
+- Anahtar zinciri olmayan Linux sunucularında parolalar config dosyasında düz metin kalır ve pgtool bunu söyler. `PGTOOL_KEYCHAIN=off` aynı davranışı her sistemde seçer.
+- `config.json` başka bir bilgisayara kopyalanırsa parolalar gelmez, yeniden girmek gerekir.
 
 ## Yedekleme ve geri yükleme
 
@@ -96,7 +115,7 @@ Aynı işlemler web arayüzündeki **Backups** sayfasında da var.
 - **Geri yüklemeden önce** dosyanın tamamı geçici klasöre indirilip çözülür, bu yüzden orada açılmış yedek kadar boş yer gerekir. Üzerine yazma tek transaction'dır, hata olursa geri alınır (`--jobs` 1'den büyükse alınmaz). Yedekten sonra eklenmiş tablolar yerinde kalır.
 - Roller, tablespace'ler ve sunucu ayarları yedeğe dahil değildir. Hedef sunucuda aynı roller yoksa `--no-owner` kullan.
 
-Ayarlar kullanıcının config klasöründe `pgtool/config.json` dosyasındadır (`PGTOOL_CONFIG` ile değişir). Dosya yalnızca sahibi tarafından okunabilir, ama doğrudan yazılan parolalar içinde düz metin durur. `${DEGISKEN}` yazarsan değer çalışma anında ortam değişkeninden alınır.
+Ayarlar kullanıcının config klasöründe `pgtool/config.json` dosyasındadır (`PGTOOL_CONFIG` ile değişir) ve yalnızca sahibi okuyabilir. Parola yerine `${DEGISKEN}` yazarsan değer çalışma anında ortam değişkeninden alınır.
 
 ## Bilinen sınırlar
 
@@ -128,7 +147,7 @@ internal/catalog/    şema okuma
 internal/schemadiff/ şema karşılaştırma ve DDL üretimi
 internal/datasync/   streaming veri diff ve sync
 internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kullanır)
-internal/config/     kayıtlı depolar ve yedekleme işleri
+internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
 internal/web/        HTTP API ve gömülü arayüz
 ```

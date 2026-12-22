@@ -1,5 +1,6 @@
-// Package config stores named storages and backup jobs in one JSON file that
-// the CLI, the web UI and the scheduler share.
+// Package config stores connection profiles, storages and backup jobs in one
+// JSON file that the CLI, the web UI and the scheduler share. Secrets go to the
+// system keychain where there is one.
 package config
 
 import (
@@ -16,12 +17,19 @@ import (
 )
 
 type Config struct {
-	Storages map[string]Storage `json:"storages"`
-	Backups  map[string]Backup  `json:"backups"`
+	Connections map[string]Connection `json:"connections"`
+	Storages    map[string]Storage    `json:"storages"`
+	Backups     map[string]Backup     `json:"backups"`
 }
 
-// Storage is a place backups are written to. Secret fields may hold ${ENV}
-// references, which are resolved only when they are used.
+// Connection is a saved server. Params are libpq keywords such as host, port,
+// user, dbname and sslmode.
+type Connection struct {
+	Params   map[string]string `json:"params"`
+	Password string            `json:"password,omitempty"`
+}
+
+// Storage is a place backups are written to.
 type Storage struct {
 	Type string `json:"type"` // local | s3
 	Path string `json:"path,omitempty"`
@@ -36,7 +44,8 @@ type Storage struct {
 
 // Backup is one database to back up.
 type Backup struct {
-	URL        string `json:"url"`
+	URL        string `json:"url"`                // connection string or @profile
+	Password   string `json:"password,omitempty"` // moved out of URL when saved
 	Storage    string `json:"storage"`
 	Schedule   string `json:"schedule,omitempty"` // 5 field cron or @daily; empty: manual only
 	Passphrase string `json:"passphrase,omitempty"`
@@ -72,6 +81,9 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 	}
+	if c.Connections == nil {
+		c.Connections = map[string]Connection{}
+	}
 	if c.Storages == nil {
 		c.Storages = map[string]Storage{}
 	}
@@ -84,6 +96,7 @@ func Load() (*Config, error) {
 var mu sync.Mutex
 
 // Update loads the config, applies fn, validates and saves it atomically.
+// Secrets that are still plain text move to the keychain on the way.
 func Update(fn func(*Config) error) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -91,12 +104,32 @@ func Update(fn func(*Config) error) error {
 	if err != nil {
 		return err
 	}
+	before := c.keychainRefs()
 	if err := fn(c); err != nil {
 		return err
 	}
 	if err := c.Validate(); err != nil {
 		return err
 	}
+	added, err := c.storeSecrets()
+	if err == nil {
+		err = save(c)
+	}
+	if err != nil {
+		forget(added)
+		return err
+	}
+	// Remove replaced secrets only now, when nothing refers to them any more.
+	after := c.keychainRefs()
+	for ref := range before {
+		if !after[ref] {
+			forget([]string{ref})
+		}
+	}
+	return nil
+}
+
+func save(c *Config) error {
 	p, err := Path()
 	if err != nil {
 		return err
@@ -124,6 +157,14 @@ func Update(fn func(*Config) error) error {
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
 func (c *Config) Validate() error {
+	for name, p := range c.Connections {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("connection name %q: use letters, digits, - and _", name)
+		}
+		if p.Params["host"] == "" {
+			return fmt.Errorf("connection %s: host is required", name)
+		}
+	}
 	for name, s := range c.Storages {
 		if !nameRe.MatchString(name) {
 			return fmt.Errorf("storage name %q: use letters, digits, - and _", name)
@@ -147,6 +188,11 @@ func (c *Config) Validate() error {
 		}
 		if b.URL == "" {
 			return fmt.Errorf("backup %s: connection string is required", name)
+		}
+		if p, _, ok := profileRef(b.URL); ok {
+			if _, ok := c.Connections[p]; !ok {
+				return fmt.Errorf("backup %s uses connection %q, which would not exist", name, p)
+			}
 		}
 		if _, ok := c.Storages[b.Storage]; !ok {
 			return fmt.Errorf("backup %s: unknown storage %q", name, b.Storage)
@@ -179,6 +225,3 @@ func Expand(s string) (string, error) {
 	})
 	return out, err
 }
-
-// IsRef reports whether s is only a ${NAME} reference, which is safe to show.
-func IsRef(s string) bool { return s != "" && envRe.ReplaceAllString(s, "") == "" }

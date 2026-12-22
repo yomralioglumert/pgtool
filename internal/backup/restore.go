@@ -10,14 +10,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/yomralioglumert/pgtool/internal/config"
 	"github.com/yomralioglumert/pgtool/internal/pg"
 )
 
 // RestoreOptions says where a backup goes. Exactly one of NewDB and Overwrite
 // must be set, so overwriting a database is never the default.
 type RestoreOptions struct {
-	To         string `json:"to"`     // connection string; empty: the job's own server and database
+	To         string `json:"to"`     // connection string or @profile; empty: the job's own server and database
 	NewDB      string `json:"new_db"` // create this database and restore into it
 	Overwrite  bool   `json:"overwrite"`
 	NoOwner    bool   `json:"no_owner"` // skip ownership and grants, for servers without the same roles
@@ -38,27 +37,25 @@ func (j *Job) Target(o RestoreOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return pg.Redact(ci.String()), nil
+	return ci.Display(), nil
 }
 
-func (j *Job) target(o RestoreOptions) (conninfo, error) {
+func (j *Job) target(o RestoreOptions) (pg.Conninfo, error) {
 	if err := o.check(); err != nil {
 		return nil, err
 	}
-	s := o.To
-	if s == "" {
-		s = j.conf.URL
+	var ci pg.Conninfo
+	var err error
+	if o.To != "" {
+		ci, err = j.cfg.Conn(o.To)
+	} else {
+		ci, err = j.cfg.BackupConn(j.conf)
 	}
-	s, err := config.Expand(s)
-	if err != nil {
-		return nil, err
-	}
-	ci, err := parseConninfo(s)
 	if err != nil {
 		return nil, err
 	}
 	if o.NewDB != "" {
-		ci = ci.with("dbname", o.NewDB)
+		ci = ci.With("dbname", o.NewDB)
 	}
 	return ci, nil
 }
@@ -125,7 +122,7 @@ func (j *Job) Restore(ctx context.Context, f File, o RestoreOptions, phase func(
 	if o.NoOwner {
 		args = append(args, "--no-owner", "--no-privileges")
 	}
-	arg, env := ci.forTool()
+	arg, env := ci.ForTool()
 	if t.major >= 17 && srv.major < 17 {
 		return restoreViaPsql(ctx, t, arg, env, append(args, file))
 	}
@@ -217,7 +214,7 @@ func copyScript(w io.Writer, r io.Reader) error {
 
 // adminConn finds a database to run CREATE DATABASE from: the original one,
 // or "postgres" when the original is gone.
-func (j *Job) adminConn(ctx context.Context, ci conninfo, o RestoreOptions) (conninfo, error) {
+func (j *Job) adminConn(ctx context.Context, ci pg.Conninfo, o RestoreOptions) (pg.Conninfo, error) {
 	o.NewDB, o.Overwrite = "", true
 	orig, err := j.target(o)
 	if err != nil {
@@ -226,12 +223,12 @@ func (j *Job) adminConn(ctx context.Context, ci conninfo, o RestoreOptions) (con
 	_, err = inspect(ctx, orig.String())
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "3D000" {
-		return ci.with("dbname", "postgres"), nil
+		return ci.With("dbname", "postgres"), nil
 	}
 	return orig, err
 }
 
-func adminExec(ctx context.Context, ci conninfo, sql string) error {
+func adminExec(ctx context.Context, ci pg.Conninfo, sql string) error {
 	pool, err := pg.Connect(ctx, ci.String())
 	if err != nil {
 		return err
