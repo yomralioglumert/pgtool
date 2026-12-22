@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · migrations</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.src{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#list{padding:0;overflow-x:auto}
+#list td{vertical-align:top}#list tr:not(.sqlrow) td:last-child{text-align:right;white-space:nowrap}
+#list .ver{font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+.st{font-size:13px;white-space:nowrap}.st.applied{color:var(--add)}.st.pending{color:var(--mod)}.st.changed,.st.missing{color:var(--del)}
+.nm{background:none;border:0;padding:0;text-align:left;overflow-wrap:anywhere}.nm:hover{color:var(--acc)}
+.sqlrow pre{padding:10px 12px;border:0;border-radius:6px;max-height:420px;overflow:auto}
+.sqlrow label{margin:8px 0 4px}
+.check{display:flex;gap:7px;align-items:flex-start;text-transform:none;letter-spacing:0;font-size:13px;color:var(--text)}.check input{margin-top:3px}
+#msg{color:var(--add);font-size:13px;margin-top:14px;overflow-wrap:anywhere}
+.plan{margin:0 0 12px;padding-left:20px;font-size:13px;max-height:200px;overflow:auto}
+@media(max-width:800px){.src{grid-template-columns:1fr}h2{flex-wrap:wrap}h2 #sum{flex-basis:100%}h2 .sp{display:none}
+#list tr:not(.sqlrow){display:flex;flex-wrap:wrap;gap:2px 12px;padding:8px 10px;border-bottom:1px solid var(--line)}#list tr:not(.sqlrow) td{border:0;padding:0}#list td:nth-child(2){flex:1 0 55%}
+#list tbody,#list table,.sqlrow,.sqlrow td{display:block}}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html" class="on">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="connections.html">Connections</a></nav></header>
+<main>
+  <div class="src">
+    <div><label for="dir">Migrations folder</label><input type="text" id="dir" placeholder="~/code/app/migrations" autocomplete="off" spellcheck="false"></div>
+    <div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div>
+  </div>
+  <div id="err" class="err" role="alert" hidden></div>
+  <div id="msg" role="status"></div>
+  <h2><span id="sum">Migrations</span><span class="sp"></span><button class="sm" id="undo" disabled>Undo last…</button><button class="sm" id="new">New migration…</button><button class="primary sm" id="up" disabled>Apply pending…</button></h2>
+  <div id="list" class="card"></div>
+</main>
+
+<dialog id="newDlg"><form method="dialog">
+  <h3>New migration</h3>
+  <div class="f"><label for="nName">Name</label><input type="text" id="nName" placeholder="add orders note" autocomplete="off"></div>
+  <div class="f"><label for="nFrom">Fill with the difference from</label><input type="password" id="nFrom" autocomplete="off" placeholder="postgres://user:pass@host:5432/db">
+    <div class="hint">Choose the database that already has the schema you want. The file gets the SQL that brings <b id="nTo"></b> there, and the SQL to undo it.</div></div>
+  <label class="check f"><input type="checkbox" id="nDrop"> Also drop what does not exist there</label>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="primary">Create file</button></div>
+</form></dialog>
+
+<dialog id="goDlg"><form method="dialog">
+  <h3 id="gTitle"></h3><ul class="plan" id="gList"></ul><p class="hint" id="gText" style="font-size:13px"></p>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Cancel</button><button class="danger" id="gGo"></button></div>
+</form></dialog>
+
+<script src="common.js"></script>
+<script>
+const dir = $('dir'), conn = $('conn');
+dir.value = localStorage.getItem('pgtool.migrations.dir') || ''; conn.value = sessionStorage.getItem('pgtool.mig.conn') || '';
+let list = [], seq = 0;
+const open = new Set();
+const api = (path, body) => call('/api/migrate/' + path, { dir: dir.value.trim(), conn: conn.value.trim(), ...body });
+const target = () => conn.value.startsWith('@') ? conn.value.slice(1) : 'the chosen database';
+
+async function refresh() {
+  const n = ++seq; list = [];
+  localStorage.setItem('pgtool.migrations.dir', dir.value.trim()); sessionStorage.setItem('pgtool.mig.conn', conn.value.trim());
+  const ready = dir.value.trim() && conn.value.trim(); $('new').disabled = !ready;
+  if (!ready) { showErr(); draw('Choose the folder with your migration files and a database.'); return; }
+  try { const r = await api('status'); if (n !== seq) return; showErr(); list = r.migrations; draw(`No migrations in ${r.dir} yet.`); }
+  catch (e) { if (n === seq) { showErr(e); draw(''); } }
+}
+const NOTE = { changed: 'The file was edited after it was applied.', missing: 'Applied here, but the file is gone.' };
+function draw(empty) {
+  const box = $('list'), pending = list.filter(m => m.state === 'pending').length, applied = list.length - pending;
+  $('sum').textContent = list.length ? `${applied} applied, ${pending} pending` : 'Migrations';
+  $('up').disabled = !pending; $('undo').disabled = !applied;
+  box.replaceChildren();
+  if (!list.length) { if (empty) box.append(el('div', 'empty', empty)); return; }
+  const t = el('table');
+  [...list].reverse().forEach(m => { // newest first
+    const tr = el('tr'), name = el('td'), b = el('button', 'nm', m.name.replace(/_/g, ' ') || '(no name)'), st = el('td', 'st ' + m.state, { applied: '✓ applied', pending: '○ pending', changed: '⚠ changed', missing: '⚠ missing' }[m.state]), act = el('td');
+    b.setAttribute('aria-expanded', open.has(m.version)); b.title = 'Show the SQL';
+    b.onclick = () => { if (!open.delete(m.version)) open.add(m.version); draw(); };
+    name.append(b);
+    const note = NOTE[m.state] || (m.late ? 'Older than a migration that is already applied.' : m.state === 'applied' && !m.can_undo ? 'Has no undo SQL.' : '');
+    if (note) name.append(el('div', 'det', note));
+    if (m.applied_at) st.append(el('div', 'det', `${new Date(m.applied_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`));
+    if (m.state === 'pending') act.append(btn('Mark as applied', '', () => mark(m, true)));
+    if (m.state === 'changed') act.append(btn('Accept the edit', '', () => mark(m, true)));
+    if (m.state === 'missing') act.append(btn('Forget', '', () => mark(m, false)));
+    tr.append(el('td', 'ver', m.version), name, st, act); t.append(tr);
+    if (open.has(m.version) && m.state !== 'missing') {
+      const r = el('tr', 'sqlrow'), c = el('td'); c.colSpan = 4;
+      c.append(el('label', null, 'Up'), el('pre', null, m.sql || '(empty)'), el('label', null, 'Down'), el('pre', null, m.down_sql || '(empty)'));
+      r.append(c); t.append(r);
+    }
+  });
+  box.append(t);
+}
+
+function go(title, items, text, label, send) {
+  $('gTitle').textContent = title; $('gText').textContent = text; $('gGo').textContent = label;
+  $('gList').replaceChildren(...items.map(m => el('li', null, `${m.version} ${m.name.replace(/_/g, ' ')}`)));
+  dialog('goDlg', async () => { $('msg').textContent = ''; try { $('msg').textContent = await send(); } catch (e) { refresh(); throw e; } });
+}
+$('up').onclick = () => {
+  const p = list.filter(m => m.state === 'pending');
+  go(`Apply ${p.length} migration${p.length === 1 ? '' : 's'} to ${target()}?`, p, 'Each one runs in its own transaction. If one fails, it is rolled back and the rest are not run.', 'Apply',
+    async () => `${(await api('up', { steps: p.length })).done} applied.`);
+};
+$('undo').onclick = () => {
+  const m = list.filter(x => x.state !== 'pending').pop();
+  go(`Undo the last migration on ${target()}?`, [m], 'This runs its down SQL. Tables and columns it added are dropped with their data.', 'Undo', async () => { await api('down'); return `${m.version} undone.`; });
+};
+const mark = (m, applied) => go(applied ? 'Record as applied?' : 'Forget this migration?', [m], applied ? `No SQL is run on ${target()}. Use this when the database already has these changes.` : 'Only the record is removed. The schema stays as it is.', applied ? 'Record' : 'Forget',
+  async () => { await api('mark', { version: m.version, applied }); return `${m.version} recorded.`; });
+
+const pickFrom = picker($('nFrom'));
+$('new').onclick = () => {
+  $('nName').value = $('nFrom').value = ''; $('nDrop').checked = false; $('nTo').textContent = target();
+  pickFrom('Nothing, create an empty file');
+  dialog('newDlg', async () => {
+    const r = await api('new', { name: $('nName').value, from: $('nFrom').value.trim(), drop: $('nDrop').checked });
+    if (!r.path) throw new Error('The schemas are already the same.' + (r.skipped ? ` ${r.skipped} objects exist only in ${target()}.` : ''));
+    open.add(/(\d+)_[^/\\]*$/.exec(r.path)[1]);
+    $('msg').textContent = `Created ${r.path}.` + (r.changes ? ` ${r.changes} changes, read them before you apply.` : ' Write your SQL in it, then reload.') + (r.skipped ? ` ${r.skipped} objects that exist only in ${target()} were left alone.` : '');
+  });
+};
+const reset = () => { $('msg').textContent = ''; refresh(); };
+dir.addEventListener('change', reset); conn.addEventListener('change', reset);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]')) refresh(); });
+picker(conn)().then(refresh);
+</script>
+</body>
+</html>

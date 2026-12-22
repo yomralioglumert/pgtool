@@ -117,6 +117,37 @@ pgtool monitor --conn @prod cancel 1234       # sorguyu iptal et (kill: oturumu 
 - Başka kullanıcıların sorgularını görmek için kullanıcıya `pg_monitor` rolü verilmelidir.
 - İzlemenin kendisi de sunucuda saniyede yaklaşık bir transaction üretir ve bir iki bağlantı kullanır. Sekme arka plandayken durur.
 
+## Migration'lar
+
+Şema farkını sürümlü SQL dosyalarına çevirir ve bu dosyaları sırayla uygular. Dosyalar projenin git deposunda durur; hangi veritabanına hangilerinin uygulandığı o veritabanındaki `pgtool.migrations` tablosunda tutulur. Aynı işler web arayüzündeki **Migrations** sayfasından da yapılır.
+
+```bash
+pgtool migrate new "add orders" --from @dev --to @prod  # farktan dosya üret (ileri ve geri alma SQL'i)
+pgtool migrate new "backfill notes"                     # boş dosya, SQL'i sen yaz
+pgtool migrate status --to @prod
+pgtool migrate up     --to @prod                        # bekleyenleri uygula (--dry-run: sadece göster)
+pgtool migrate down   --to @prod                        # sonuncuyu geri al
+pgtool migrate mark 20261222090229 --to @dev            # çalıştırmadan uygulanmış say
+```
+
+Klasör `./migrations`'tır; `--dir` veya `PGTOOL_MIGRATIONS` ile değişir. Dosyalar dbmate ile aynı biçimdedir:
+
+```sql
+-- migrate:up
+ALTER TABLE orders ADD COLUMN note text;
+
+-- migrate:down
+ALTER TABLE orders DROP COLUMN note;
+```
+
+- **Üretilen dosyayı uygulamadan önce oku.** Kolon adı değişikliği fark olarak "ekle" ve "sil" görünür, veriyi taşımaz. Yalnızca hedefte olan nesneler `--drop` verilmedikçe dosyaya girmez.
+- Dosyayı `@dev`'den ürettiysen değişiklik orada zaten vardır; `@dev` için `mark` kullan.
+- Her migration kendi transaction'ında çalışır. Hata verirse o migration geri alınır, sonrakiler çalışmaz ve hata dosya adı ile satırı gösterir.
+- `CREATE INDEX CONCURRENTLY` gibi transaction içinde çalışmayan komutlar için `-- migrate:up transaction:false` yaz. Böyle bir dosya yarıda kalırsa çalışan kısmı geri alınmaz.
+- Geri alma, eklenen tablo ve kolonları içindeki veriyle birlikte siler. PostgreSQL enum'dan değer silemediği için yeni enum değerleri geri alınmaz.
+- Uygulandıktan sonra değiştirilen dosya `changed`, silinen dosya `missing` görünür.
+- `--lock-timeout 5s`, kilitli bir tabloyu beklerken diğer sorguları da bekletmemek için kullanılır.
+
 ## Yedekleme ve geri yükleme
 
 ```bash
@@ -184,6 +215,7 @@ internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kul
 internal/config/     bağlantı profilleri, depolar, yedekleme işleri ve anahtar zinciri
 internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
 internal/query/      SQL çalıştırma, dışa aktarma ve geçmiş
+internal/migrate/    migration dosyaları, uygulama ve geri alma
 internal/monitor/    oturumlar, kilitler, yavaş sorgular, boyut ve şişme
 internal/web/        HTTP API ve gömülü arayüz
 ```

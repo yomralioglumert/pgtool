@@ -129,7 +129,8 @@ type Catalog struct {
 	Triggers   map[string]*Trigger   `json:"triggers"`
 }
 
-const userNS = `n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'`
+// The pgtool schema holds the migration history, which belongs to each database.
+const userNS = `n.nspname NOT IN ('pg_catalog','information_schema','pgtool') AND n.nspname NOT LIKE 'pg\_toast%' AND n.nspname NOT LIKE 'pg\_temp%'`
 
 // notExt filters out objects that belong to an extension.
 func notExt(oidExpr string) string {

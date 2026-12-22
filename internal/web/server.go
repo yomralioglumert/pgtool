@@ -31,6 +31,7 @@ func Handler(m *backup.Manager, password string) http.Handler {
 	p := &pools{m: map[string]*poolEntry{}}
 	connRoutes(mux, p)
 	monitorRoutes(mux, p)
+	migrateRoutes(mux)
 	queryRoutes(mux)
 	backupRoutes(mux, m)
 	return guard(mux, password)
