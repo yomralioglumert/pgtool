@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pgtool · monitor</title>
+<link rel="stylesheet" href="style.css">
+<style>
+main{max-width:1300px}
+.top{display:flex;gap:16px;align-items:end;flex-wrap:wrap}.top>div:first-child{width:340px;max-width:100%}
+#info{color:var(--mute);font-size:13px;padding-bottom:9px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.tile .v{font-size:24px;font-weight:600;line-height:1.3}.tile .v small{font-size:13px;font-weight:400;color:var(--mute)}
+.tile label{margin-bottom:2px}.tile svg{display:block;width:100%;height:44px;margin-top:8px;overflow:visible}
+.tile .sub{color:var(--mute);font-size:12px;min-height:18px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-top:20px}
+.tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--mute);padding:9px 12px}
+.tabs button[aria-selected=true]{color:var(--text);border-color:var(--acc)}
+.tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0;font-size:13px;color:var(--mute);min-height:34px}
+.tools label{display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;margin:0;color:var(--text)}
+.tools select{width:auto;padding:6px 8px}
+#view{overflow-x:auto;padding:0}
+#view td{vertical-align:top;font-size:13px}#view th{white-space:nowrap}
+#view td.n,#view .nw{white-space:nowrap}
+.sql{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;min-width:260px;max-width:560px;cursor:pointer}
+.sql div{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-line}
+.sql div.open{display:block;white-space:pre-wrap}
+.tag{display:inline-block;font-size:12px;margin-top:3px;color:var(--del)}.tag.hold{color:var(--mod)}
+.bar{display:inline-block;width:60px;height:6px;border-radius:3px;background:#262b36;margin-left:8px;vertical-align:middle;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+tr.hit td{background:#241a1c}
+@media(max-width:900px){.tiles{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header><b>pgtool</b><nav><a href="/">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="query.html">Query</a><a href="monitor.html" class="on">Monitor</a><a href="connections.html">Connections</a></nav></header>
+<main>
+  <div class="top"><div><label for="conn">Database</label><input type="password" id="conn" placeholder="postgres://user:pass@host:5432/db" autocomplete="off"></div><div id="info"></div></div>
+  <div id="err" class="err" role="alert" hidden></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-v="live" aria-selected="true">Activity</button><button role="tab" data-v="slow" aria-selected="false">Slow queries</button>
+    <button role="tab" data-v="tables" aria-selected="false">Tables</button><button role="tab" data-v="indexes" aria-selected="false">Indexes</button>
+  </div>
+  <div class="tools" id="tools"></div>
+  <div id="view" class="card" role="tabpanel"></div>
+</main>
+
+<dialog id="stop"><form method="dialog">
+  <h3 id="sTitle"></h3><p class="hint" id="sText" style="font-size:13px"></p>
+  <div class="err" role="alert" hidden></div>
+  <div class="actions"><button type="button" class="cancel">Back</button><button class="danger" id="sGo"></button></div>
+</form></dialog>
+
+<script src="common.js"></script>
+<script>
+const EVERY = 2000, SPAN = 300000; // five minutes of history
+const conn = $('conn'); conn.value = sessionStorage.getItem('pgtool.m.conn') || '';
+let tab = 'live', points = [], prev = null, last = null, timer, gen = 0, idle = false, sort = 'total';
+const openSql = new Set();
+
+const size = n => { let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(1) : n) + ' ' + ['B','KB','MB','GB','TB'][i]; };
+const num = n => Math.round(n).toLocaleString();
+const dur = s => s < 1 ? Math.round(s * 1000) + ' ms' : s < 60 ? s.toFixed(1) + ' s' : s < 3600 ? `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
+const ms = v => v < 1 ? v.toFixed(2) + ' ms' : v < 1000 ? v.toFixed(1) + ' ms' : dur(v / 1000);
+const api = (path, body) => call('/api/monitor/' + path, { conn: conn.value.trim(), ...body });
+
+// ---- live numbers
+async function poll() {
+  clearTimeout(timer);
+  const g = gen;
+  if (!conn.value.trim()) return;
+  if (!document.hidden) {
+    try {
+      const s = await api('live'); if (g !== gen) return;
+      showErr(); take(s); last = s; tiles(); if (tab === 'live') draw();
+    } catch (e) { if (g !== gen) return; showErr(e); prev = null; }
+  } else prev = null; // rates across a pause would be averages, not live values
+  timer = setTimeout(poll, EVERY);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+function take(s) {
+  const t = s.stats, now = new Date(t.time).getTime(), p = { at: now, active: s.sessions.filter(x => x.state === 'active').length, tps: null, hit: null };
+  // The extra poll after an action is too close to the last one for a rate.
+  if (prev && now >= prev.now && now - prev.now < 1000) return;
+  if (prev && now > prev.now) {
+    const d = k => t[k] - prev.t[k], reads = d('reads') + d('hits');
+    // Counters go back to zero after a crash or a reset. Our own polling is
+    // counted too, about two transactions per round.
+    if (d('commits') >= 0 && d('hits') >= 0) { p.tps = (d('commits') + d('rollbacks')) / ((now - prev.now) / 1000); p.hit = reads > 0 ? 100 * d('hits') / reads : null; }
+  }
+  prev = { now, t }; points.push(p); points = points.filter(x => x.at > now - SPAN);
+}
+function tiles() {
+  const t = last.stats, p = points[points.length - 1];
+  $('info').textContent = `PostgreSQL ${t.version}  ·  ${size(t.size)}  ·  up ${dur((new Date(t.time) - new Date(t.started)) / 1000)}  ·  ${num(t.deadlocks)} deadlocks since the last statistics reset`;
+  const hit = [...points].reverse().find(x => x.hit !== null);
+  const data = [
+    ['Connections', String(t.connections), ` of ${t.max_connections}`, null, t.connections > t.max_connections * .85 ? '⚠ close to the limit' : 'whole server'],
+    ['Active queries', String(p.active), '', ['active', v => String(v), 0], ''],
+    ['Transactions', p.tps === null ? '–' : num(p.tps), ' per second', ['tps', v => num(v) + '/s', 0], ''],
+    ['Cache hit rate', hit ? hit.hit.toFixed(1) : '–', hit ? ' %' : '', ['hit', v => v.toFixed(1) + ' %', 0, 100], ''],
+  ];
+  const box = $('tiles');
+  if (!box.children.length) data.forEach(d => { const c = el('div', 'card tile'); c.append(el('label', null, d[0]), el('div', 'v'), el('div', 'sub')); if (d[3]) c.append(spark()); box.append(c); });
+  data.forEach((d, i) => {
+    const c = box.children[i], v = c.children[1]; v.replaceChildren(d[1], el('small', null, d[2]));
+    if (d[3]) { c.children[3].plot(...d[3]); if (!c.matches(':hover')) c.children[2].textContent = 'last 5 minutes'; } else c.children[2].textContent = d[4];
+  });
+}
+// spark is a one series line. Pointing at it shows the value and time below
+// the number.
+function spark() {
+  const NS = 'http://www.w3.org/2000/svg', W = 240, H = 44, mk = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const s = mk('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const base = mk('line', { x1: 0, x2: W, y1: H, y2: H, stroke: '#262b36', 'vector-effect': 'non-scaling-stroke' });
+  const line = mk('path', { fill: 'none', stroke: '#4f8cff', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
+  const cross = mk('line', { y1: 0, y2: H, stroke: '#8a92a6', 'vector-effect': 'non-scaling-stroke', visibility: 'hidden' });
+  s.append(base, line, cross);
+  let key, fmt; const x = i => W * (1 - (points[points.length - 1].at - points[i].at) / SPAN);
+  s.plot = (k, f, lo, hi) => {
+    key = k; fmt = f;
+    const top = hi || Math.max(1, ...points.map(p => p[k] || 0)) * 1.05; let d = '', pen = false;
+    points.forEach((p, i) => { if (p[k] === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${(H - H * (p[k] - lo) / (top - lo)).toFixed(1)}`; pen = true; });
+    line.setAttribute('d', d);
+  };
+  s.addEventListener('pointermove', e => {
+    const r = s.getBoundingClientRect(), at = (e.clientX - r.left) / r.width * W;
+    let i = 0; points.forEach((_, k) => { if (Math.abs(x(k) - at) < Math.abs(x(i) - at)) i = k; });
+    const p = points[i], ok = p && p[key] !== null && Math.abs(x(i) - at) < 8; cross.setAttribute('visibility', ok ? 'visible' : 'hidden');
+    if (ok) { cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); }
+    s.previousSibling.textContent = ok ? `${fmt(p[key])} at ${new Date(p.at).toLocaleTimeString()}` : 'no data here';
+  });
+  s.addEventListener('pointerleave', () => { cross.setAttribute('visibility', 'hidden'); s.previousSibling.textContent = 'last 5 minutes'; });
+  return s;
+}
+
+// ---- tables
+function table(cols, rows, empty) {
+  const box = $('view'), x = box.scrollLeft; box.replaceChildren();
+  if (!rows.length) { box.append(el('div', 'empty', empty)); return; }
+  const t = el('table'), h = el('tr'); cols.forEach(([n, c]) => h.append(el('th', c, n))); t.append(h);
+  rows.forEach(r => t.append(r)); box.append(t); box.scrollLeft = x;
+}
+const tr = (cells, cls) => { const r = el('tr', cls); cells.forEach(c => r.append(c)); return r; };
+const td = (v, cls) => { const c = el('td', cls); c.append(v); return c; };
+const n = v => td(v, 'n');
+function sqlCell(id, text, ...extra) {
+  const c = el('td', 'sql'), d = el('div', openSql.has(id) ? 'open' : null, text.trim() || '–'); d.title = 'Click to show all of it';
+  d.onclick = () => { if (String(getSelection())) return; if (!openSql.delete(id)) openSql.add(id); d.classList.toggle('open'); };
+  c.append(d, ...extra); return c;
+}
+function draw() {
+  if (!last) return;
+  // Do not pull a button or a text selection away from under the pointer.
+  if (String(getSelection()) && $('view').contains(getSelection().anchorNode)) return;
+  const all = last.sessions, focus = document.activeElement && document.activeElement.dataset.k;
+  const list = all.filter(s => idle || (s.state !== 'idle' && s.state !== '') || s.blocks).sort((a, b) => (b.blocks > 0) - (a.blocks > 0) || (b.blocked_by.length > 0) - (a.blocked_by.length > 0));
+  const hidden = all.length - list.length;
+  $('idleN').textContent = hidden ? `${hidden} idle session${hidden === 1 ? '' : 's'} hidden` : '';
+  table([['PID', 'n'], ['User'], ['Database'], ['State'], ['For', 'n'], ['Transaction', 'n'], ['Query'], ['']], list.map(s => {
+    const tags = [];
+    if (s.blocks) tags.push(el('span', 'tag hold', `⚠ blocks ${s.blocks} other session${s.blocks === 1 ? '' : 's'}`));
+    if (s.blocked_by.length) tags.push(el('span', 'tag', `⏳ waits for ${[...new Set(s.blocked_by)].join(', ')}: ${s.waits_for || 'a lock'}`));
+    const who = td(s.user); if (s.app) who.append(el('div', 'det', s.app)); if (s.client) who.append(el('div', 'det', s.client));
+    const st = td(s.state || 'hidden'); if (s.wait && !s.blocked_by.length) st.append(el('div', 'det', s.wait));
+    const act = el('td', 'nw'); act.style.textAlign = 'right';
+    const c = btn('Cancel', '', () => stop(s, false)), k = btn('End', '', () => stop(s, true)); c.dataset.k = 'c' + s.pid; k.dataset.k = 'k' + s.pid;
+    if (s.state === 'active') act.append(c, ' '); act.append(k);
+    return tr([n(s.pid), who, td(s.database), st, n(dur(s.query_secs)), n(s.xact_secs ? dur(s.xact_secs) : '–'), sqlCell('p' + s.pid + s.query, s.query, ...tags), act], s.blocked_by.length ? 'hit' : '');
+  }), 'Nothing is running right now.');
+  if (focus) { const b = document.querySelector(`[data-k="${focus}"]`); if (b) b.focus(); }
+}
+function stop(s, end) {
+  $('sTitle').textContent = end ? `End session ${s.pid}?` : `Cancel the query of ${s.pid}?`;
+  $('sText').textContent = `${s.user}${s.app ? ' (' + s.app + ')' : ''} on ${s.database}. ` + (end ? 'The connection is closed and its open transaction is rolled back.' : 'The query stops with an error. The connection stays open.');
+  $('sGo').textContent = end ? 'End session' : 'Cancel query';
+  dialog('stop', () => api('stop', { pid: s.pid, terminate: end }));
+}
+const refresh = () => poll(); // dialog() calls it after a success
+
+const bar = (part, all) => { const b = el('span', 'bar'), i = el('i'); i.style.width = Math.min(100, all ? 100 * part / all : 0) + '%'; b.append(i); b.setAttribute('aria-hidden', 'true'); return b; };
+const bloat = (v, all) => { if (v === null) return n('–'); const c = n(`${size(v)} (${all ? Math.round(100 * v / all) : 0}%)`); c.append(bar(v, all)); return c; };
+const views = {
+  slow: async () => {
+    const list = await api('slow', { sort });
+    return () => table([['Query'], ['Total', 'n'], ['Share of time', 'n'], ['Mean', 'n'], ['Max', 'n'], ['Calls', 'n'], ['Rows', 'n'], ['Cache hit', 'n']], list.map((s, i) => {
+      const sh = n(s.time_pct.toFixed(1) + '%'); sh.append(bar(s.time_pct, 100));
+      return tr([sqlCell('s' + s.query, s.query, el('span', 'det', s.user)), n(ms(s.total_ms)), sh, n(ms(s.mean_ms)), n(ms(s.max_ms)), n(num(s.calls)), n(num(s.rows)), n(s.hit_pct.toFixed(1) + '%')]);
+    }), 'No statements recorded yet.');
+  },
+  tables: async () => {
+    const list = await api('tables');
+    return () => table([['Table'], ['Total', 'n'], ['Table', 'n'], ['Indexes', 'n'], ['Rows', 'n'], ['Dead rows', 'n'], ['Bloat, estimated', 'n'], ['Last vacuum', 'n']], list.map(t =>
+      tr([td((t.schema === 'public' ? '' : t.schema + '.') + t.name), n(size(t.total)), n(size(t.heap)), n(size(t.indexes)), n(num(t.rows)), n(num(t.dead)), bloat(t.bloat, t.heap),
+        n(t.last_vacuum ? new Date(t.last_vacuum).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never')])), 'No tables.');
+  },
+  indexes: async () => {
+    const list = await api('indexes');
+    return () => table([['Index'], ['Table'], ['Size', 'n'], ['Scans', 'n'], ['Bloat, estimated', 'n']], list.map(x =>
+      tr([td(x.name), td((x.schema === 'public' ? '' : x.schema + '.') + x.table), n(size(x.size)), n(num(x.scans)), bloat(x.bloat, x.size)])), 'No indexes.');
+  },
+};
+async function show() {
+  const tools = $('tools'), g = gen, want = tab; tools.replaceChildren();
+  $('view').replaceChildren(el('div', 'empty', conn.value.trim() ? 'Loading…' : 'Choose a database.'));
+  if (tab === 'live') {
+    const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = idle; c.onchange = () => { idle = c.checked; draw(); }; l.append(c, 'Show idle sessions');
+    tools.append(l, Object.assign(el('span'), { id: 'idleN' }));
+    if (last && !last.stats.full_view) tools.append(el('span', null, 'Other users\' queries are hidden. Grant pg_read_all_stats or pg_monitor to this user to see them.'));
+    draw(); return;
+  }
+  if (tab === 'slow') {
+    const l = el('label', null, 'Sort by'), s = el('select');
+    for (const [v, t] of [['total', 'total time'], ['mean', 'mean time'], ['max', 'longest run'], ['calls', 'calls']]) { const o = el('option', null, t); o.value = v; s.append(o); }
+    s.value = sort; s.onchange = () => { sort = s.value; show(); }; l.append(s); tools.append(l);
+  } else tools.append(el('span', null, 'The 200 largest. Bloat is estimated from planner statistics, run ANALYZE if it is missing or looks wrong.'));
+  tools.append(btn('Refresh', '', show));
+  if (!conn.value.trim()) return;
+  try { const paint = await views[want](); if (g === gen && want === tab) paint(); }
+  catch (e) { if (g === gen && want === tab) $('view').replaceChildren(el('div', 'empty', e.message)); }
+}
+$('tabs').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tab = b.dataset.v; [...$('tabs').children].forEach(x => x.setAttribute('aria-selected', x === b)); show();
+});
+
+function start() {
+  gen++; points = []; prev = last = null; $('tiles').replaceChildren(); $('info').textContent = ''; showErr();
+  sessionStorage.setItem('pgtool.m.conn', conn.value.trim());
+  show(); poll();
+}
+conn.addEventListener('change', start);
+picker(conn)().then(start);
+</script>
+</body>
+</html>
