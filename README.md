@@ -1,8 +1,6 @@
 # pgtool
 
-İki PostgreSQL veritabanı arasındaki **şema ve veri farklarını** bulan ve onları **tek yönlü veya çift yönlü** eşitleyen hafif ve hızlı bir araç. CLI ve gömülü web arayüzü aynı tek binary içinde gelir (~10 MB, bağımlılık yok).
-
-İleride backup/restore gibi özellikler aynı binary'ye eklenecek şekilde tasarlandı.
+İki PostgreSQL veritabanı arasındaki **şema ve veri farklarını** bulan ve onları **tek yönlü veya çift yönlü** eşitleyen, ayrıca **zamanlanmış yedek alıp geri yükleyen** hafif ve hızlı bir araç. CLI ve gömülü web arayüzü aynı tek binary içinde gelir (~12 MB). Diff ve sync için başka bir şey gerekmez; yedekleme PostgreSQL'in kendi istemci araçlarını (`pg_dump`, `pg_restore`, `psql`) kullanır.
 
 ## Neden Go?
 
@@ -10,7 +8,6 @@
 - **Hızlı ve az bellek**: 2 milyon satırlık tablo diff'i ~4 saniye, en yüksek bellek ~12 MB (testte ölçüldü).
 - **pgx**: Go'nun en hızlı ve en olgun PostgreSQL sürücüsü.
 - **Web arayüzü binary'ye gömülü** (`embed`), ayrı bir frontend sunucusu gerekmiyor.
-- Backup/restore için gereken streaming, sıkıştırma, S3 gibi işler Go ekosisteminde hazır.
 
 ## Kurulum
 
@@ -67,7 +64,41 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 - İki tarafta da olup farklı olanlar `--conflict` ile çözülür: `from` (A kazanır), `to` (B kazanır), `skip` (dokunma, raporla), `newer:<kolon>` (o kolondaki zaman/sayı değeri büyük olan kazanır; şema farkları için `skip` gibi davranır).
 - **Silme yapılmaz**: durum tutmadan "B'de silinmiş satır" ile "A'ya yeni eklenmiş satır" ayırt edilemez. Bu yüzden `--drop` ve `--delete` sadece tek yönde çalışır.
 
-## Bilinen sınırlar (v0.1)
+## Yedekleme ve geri yükleme
+
+```bash
+# 1. Yedeklerin duracağı yer: yerel klasör, S3, R2 veya uyumlu bir servis
+pgtool storage add disk --path ~/Backups/postgres
+pgtool storage add r2 --endpoint https://HESAP.r2.cloudflarestorage.com --bucket yedekler \
+  --access-key '${R2_KEY}' --secret-key '${R2_SECRET}'
+
+# 2. Yedekleme işi: her gece 03:00, şifreli, en az son 7 yedek ve son 30 gün
+pgtool backup add prod --url '${PROD_URL}' --storage r2 --schedule "0 3 * * *" \
+  --passphrase '${BACKUP_PASS}' --keep-last 7 --keep-days 30
+
+pgtool backup run prod          # hemen yedek al (--all: hepsi)
+pgtool backup list
+pgtool backup verify prod       # son yedeği indir, çöz ve baştan sona oku; veritabanına dokunmaz
+
+# 3. Geri yükleme
+pgtool restore prod --new-db prod_kontrol      # yeni veritabanına, mevcut olana dokunmaz
+pgtool restore prod --overwrite                # mevcut veritabanının üzerine, onay ister
+pgtool restore prod DOSYA --new-db x --to postgres://...   # başka sunucuya, belirli bir yedek
+```
+
+Aynı işlemler web arayüzündeki **Backups** sayfasında da var.
+
+- **Zamanlama** `pgtool serve` açıkken çalışır, saatler yereldir. Bilgisayar kapalıyken veya uykudayken kaçan yedek, açılınca bir kez alınır. Başarısız yedek 5 dakika arayla en çok 3 kez denenir. `serve` kullanmıyorsan sistemin cron'una `pgtool backup run --all` ekleyebilirsin.
+- **İstemci araçları**: `pg_dump` sürümü sunucudan eski olamaz. Bilinen kurulum yerleri taranır ve uygun sürüm seçilir; farklı bir yerdeyse `PGTOOL_PG_BIN` ile göster. macOS: `brew install libpq`.
+- **Dosyalar** standart `pg_dump` custom formatındadır. Şifreli olanlar [age](https://age-encryption.org) ile sarılır; yani pgtool olmadan da `age -d` ve `pg_restore` ile açılır.
+- **Şifre kaybolursa şifreli yedekler açılamaz.** Şifreyi ayrıca güvenli bir yerde sakla.
+- **Saklama**: iki kural birden verilirse yedek ancak ikisini de aştığında silinir. En yeni yedek hiçbir zaman silinmez, pgtool'un oluşturmadığı dosyalara dokunulmaz.
+- **Geri yüklemeden önce** dosyanın tamamı geçici klasöre indirilip çözülür, bu yüzden orada açılmış yedek kadar boş yer gerekir. Üzerine yazma tek transaction'dır, hata olursa geri alınır (`--jobs` 1'den büyükse alınmaz). Yedekten sonra eklenmiş tablolar yerinde kalır.
+- Roller, tablespace'ler ve sunucu ayarları yedeğe dahil değildir. Hedef sunucuda aynı roller yoksa `--no-owner` kullan.
+
+Ayarlar kullanıcının config klasöründe `pgtool/config.json` dosyasındadır (`PGTOOL_CONFIG` ile değişir). Dosya yalnızca sahibi tarafından okunabilir, ama doğrudan yazılan parolalar içinde düz metin durur. `${DEGISKEN}` yazarsan değer çalışma anında ortam değişkeninden alınır.
+
+## Bilinen sınırlar
 
 - Primary key'i olmayan tablolar veri sync'inde atlanır (raporda görünür).
 - Partition'lı tablolarda sadece ana tablo yönetilir, partition'lar oluşturulmaz.
@@ -77,7 +108,9 @@ pgtool serve                        # web arayüzü: http://127.0.0.1:8080
 
 ## Web arayüzü
 
-`pgtool serve` varsayılan olarak sadece `127.0.0.1`'de dinler. Arayüz bağlantı cümlelerini sadece tarayıcı oturumunda tutar. Uzak bir sunucuda açacaksan önüne kimlik doğrulamalı bir proxy koymadan dışarı açma: arayüz veritabanına yazabilir.
+`pgtool serve` varsayılan olarak sadece `127.0.0.1`'de dinler. Diff sayfası bağlantı cümlelerini sadece tarayıcı oturumunda tutar; kayıtlı yedekleme parolaları tarayıcıya hiç gönderilmez.
+
+Başka bilgisayarlardan erişilecek bir adreste (`--addr 0.0.0.0:8080`) veya kendi alan adınla bir proxy arkasında çalıştırmak için `PGTOOL_PASSWORD` ayarlaman gerekir; tarayıcı bu parolayı sorar (kullanıcı adı önemsizdir). Trafiği şifrelemek için önüne HTTPS sağlayan bir proxy koy.
 
 ## Test
 
@@ -95,5 +128,7 @@ internal/catalog/    şema okuma
 internal/schemadiff/ şema karşılaştırma ve DDL üretimi
 internal/datasync/   streaming veri diff ve sync
 internal/engine/     şema + veri akışını birleştirir (CLI ve web ortak kullanır)
+internal/config/     kayıtlı depolar ve yedekleme işleri
+internal/backup/     pg_dump/pg_restore, şifreleme, depolama, zamanlayıcı
 internal/web/        HTTP API ve gömülü arayüz
 ```

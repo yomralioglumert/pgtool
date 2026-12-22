@@ -1,0 +1,184 @@
+// Package config stores named storages and backup jobs in one JSON file that
+// the CLI, the web UI and the scheduler share.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sync"
+
+	"github.com/robfig/cron/v3"
+)
+
+type Config struct {
+	Storages map[string]Storage `json:"storages"`
+	Backups  map[string]Backup  `json:"backups"`
+}
+
+// Storage is a place backups are written to. Secret fields may hold ${ENV}
+// references, which are resolved only when they are used.
+type Storage struct {
+	Type string `json:"type"` // local | s3
+	Path string `json:"path,omitempty"`
+
+	Endpoint  string `json:"endpoint,omitempty"` // empty: AWS
+	Region    string `json:"region,omitempty"`
+	Bucket    string `json:"bucket,omitempty"`
+	Prefix    string `json:"prefix,omitempty"`
+	AccessKey string `json:"access_key,omitempty"`
+	SecretKey string `json:"secret_key,omitempty"`
+}
+
+// Backup is one database to back up.
+type Backup struct {
+	URL        string `json:"url"`
+	Storage    string `json:"storage"`
+	Schedule   string `json:"schedule,omitempty"` // 5 field cron or @daily; empty: manual only
+	Passphrase string `json:"passphrase,omitempty"`
+	KeepLast   int    `json:"keep_last,omitempty"`
+	KeepDays   int    `json:"keep_days,omitempty"`
+}
+
+// Path returns the config file location: PGTOOL_CONFIG or the user config dir.
+func Path() (string, error) {
+	if p := os.Getenv("PGTOOL_CONFIG"); p != "" {
+		return p, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("find config dir (set PGTOOL_CONFIG): %w", err)
+	}
+	return filepath.Join(dir, "pgtool", "config.json"), nil
+}
+
+// Load reads the config; a missing file is an empty config.
+func Load() (*Config, error) {
+	c := &Config{}
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(p)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(b, c); err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+	}
+	if c.Storages == nil {
+		c.Storages = map[string]Storage{}
+	}
+	if c.Backups == nil {
+		c.Backups = map[string]Backup{}
+	}
+	return c, nil
+}
+
+var mu sync.Mutex
+
+// Update loads the config, applies fn, validates and saves it atomically.
+func Update(fn func(*Config) error) error {
+	mu.Lock()
+	defer mu.Unlock()
+	c, err := Load()
+	if err != nil {
+		return err
+	}
+	if err := fn(c); err != nil {
+		return err
+	}
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	p, err := Path()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	// CreateTemp makes the file 0600: it holds credentials.
+	f, err := os.CreateTemp(filepath.Dir(p), ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(b, '\n'))
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), p)
+}
+
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+
+func (c *Config) Validate() error {
+	for name, s := range c.Storages {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("storage name %q: use letters, digits, - and _", name)
+		}
+		switch s.Type {
+		case "local":
+			if s.Path == "" {
+				return fmt.Errorf("storage %s: path is required", name)
+			}
+		case "s3":
+			if s.Bucket == "" || s.AccessKey == "" || s.SecretKey == "" {
+				return fmt.Errorf("storage %s: bucket, access key and secret key are required", name)
+			}
+		default:
+			return fmt.Errorf("storage %s: type must be local or s3, got %q", name, s.Type)
+		}
+	}
+	for name, b := range c.Backups {
+		if !nameRe.MatchString(name) {
+			return fmt.Errorf("backup name %q: use letters, digits, - and _", name)
+		}
+		if b.URL == "" {
+			return fmt.Errorf("backup %s: connection string is required", name)
+		}
+		if _, ok := c.Storages[b.Storage]; !ok {
+			return fmt.Errorf("backup %s: unknown storage %q", name, b.Storage)
+		}
+		if b.KeepLast < 0 || b.KeepDays < 0 {
+			return fmt.Errorf("backup %s: retention cannot be negative", name)
+		}
+		if b.Schedule != "" {
+			if _, err := cron.ParseStandard(b.Schedule); err != nil {
+				return fmt.Errorf("backup %s: schedule: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+var envRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+// Expand resolves ${NAME} from the environment. A plain $ is left alone since
+// passwords often contain one.
+func Expand(s string) (string, error) {
+	var err error
+	out := envRe.ReplaceAllStringFunc(s, func(m string) string {
+		name := m[2 : len(m)-1]
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			err = fmt.Errorf("environment variable %s is not set", name)
+		}
+		return v
+	})
+	return out, err
+}
+
+// IsRef reports whether s is only a ${NAME} reference, which is safe to show.
+func IsRef(s string) bool { return s != "" && envRe.ReplaceAllString(s, "") == "" }
