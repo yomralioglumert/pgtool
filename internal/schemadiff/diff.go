@@ -233,7 +233,8 @@ func (d *differ) sequences(from, to *catalog.Catalog) {
 	for _, k := range sortedKeys(to.Sequences) {
 		if _, ok := from.Sequences[k]; !ok {
 			s := to.Sequences[k]
-			d.add(phDropSequence, Remove, "sequence", k, "", "DROP SEQUENCE "+pg.Ident(s.Schema, s.Name)+";")
+			// IF EXISTS: a sequence owned by a dropped column or table is already gone.
+			d.add(phDropSequence, Remove, "sequence", k, "", "DROP SEQUENCE IF EXISTS "+pg.Ident(s.Schema, s.Name)+";")
 		}
 	}
 }
