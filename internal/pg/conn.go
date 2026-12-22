@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -40,9 +41,23 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("connect %s: %w", Redact(url), err)
+		return nil, ExplainNoHost(url, fmt.Errorf("connect %s: %w", Redact(url), err))
 	}
 	return pool, nil
+}
+
+// ExplainNoHost adds the likely reason to a failed connect when conn names no
+// host: the driver then tries a local socket, which says nothing to someone who
+// forgot the host. An error from a server that answered is left alone.
+func ExplainNoHost(conn string, err error) error {
+	if err == nil || Code(err) != "" || os.Getenv("PGHOST") != "" || os.Getenv("PGSERVICE") != "" {
+		return err
+	}
+	ci, perr := ParseConninfo(conn)
+	if perr != nil || ci["host"] != "" || ci["service"] != "" {
+		return err
+	}
+	return fmt.Errorf("the connection has no host, so a local socket was tried. Write it as postgres://user:password@localhost:5432/database\n%w", err)
 }
 
 // Probe connects once and returns the server version, such as "16.4".

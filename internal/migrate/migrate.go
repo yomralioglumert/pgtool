@@ -69,7 +69,7 @@ func connect(ctx context.Context, conn string, log func(string)) (*pgx.Conn, err
 	}
 	c, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect %s: %w", ci.Display(), err)
+		return nil, pg.ExplainNoHost(conn, fmt.Errorf("connect %s: %w", ci.Display(), err))
 	}
 	return c, nil
 }
