@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/yomralioglumert/pgtool/internal/catalog"
+	"github.com/yomralioglumert/pgtool/internal/mask"
 	"github.com/yomralioglumert/pgtool/internal/pg"
 )
 
@@ -40,6 +42,9 @@ type Options struct {
 	BatchSize int
 	Samples   int
 	Parallel  int // tables compared at once when not applying
+
+	Mask    mask.Set // one-way only: columns replaced while reading "from"
+	MaskKey string
 }
 
 type Sample struct {
@@ -82,6 +87,20 @@ type tablePair struct {
 	pkInt    []bool
 	hashCols []string // common columns, sorted
 	from, to *catalog.Table
+
+	mask    map[string]string // column -> method, for reads from "from"
+	maskKey string
+}
+
+// source returns the SQL for a column read from t, masked when t is the source
+// side. The key goes into query parameter n.
+func (p *tablePair) source(t *catalog.Table, col, ident string, n int) (sql string, keyed bool) {
+	if t == p.from {
+		if e, keyed := mask.Expr(p.mask[col], t.Column(col).Type, ident, fmt.Sprintf("$%d", n)); e != "" {
+			return e, keyed
+		}
+	}
+	return ident, false
 }
 
 // Run diffs (and optionally syncs) the given tables. Tables are processed
@@ -124,6 +143,11 @@ func Run(ctx context.Context, from, to *Side, tables []string, opt Options, log 
 		if p == nil {
 			r.Skipped = why
 			return nil, nil, nil
+		}
+		if opt.Mask.Any(k) {
+			p.mask, p.maskKey = opt.Mask[k], opt.MaskKey
+			// Generated columns follow the masked ones only in the target.
+			p.hashCols = slices.DeleteFunc(p.hashCols, func(c string) bool { return tt.Column(c).Generated != "" })
 		}
 		start := time.Now()
 		var del [][]string
@@ -244,7 +268,8 @@ func (r *TableReport) addSamples(p *tablePair, max int, onlyFrom, onlyTo, change
 
 // streamSQL selects key columns as text plus a row hash, ordered so that Go
 // can reproduce the order: integers numerically, everything else by bytes.
-func streamSQL(p *tablePair) string {
+func streamSQL(p *tablePair, t *catalog.Table) (string, []any) {
+	var args []any
 	var sel, ord []string
 	for i, k := range p.pk {
 		// Qualify with the alias: a bare name in ORDER BY would pick the
@@ -259,10 +284,13 @@ func streamSQL(p *tablePair) string {
 	}
 	cols := make([]string, len(p.hashCols))
 	for i, c := range p.hashCols {
-		cols[i] = "t." + pg.Ident(c)
+		var keyed bool
+		if cols[i], keyed = p.source(t, c, "t."+pg.Ident(c), 1); keyed {
+			args = []any{p.maskKey}
+		}
 	}
 	return fmt.Sprintf("SELECT %s, md5(ROW(%s)::text) FROM %s t ORDER BY %s",
-		strings.Join(sel, ", "), strings.Join(cols, ", "), p.ident, strings.Join(ord, ", "))
+		strings.Join(sel, ", "), strings.Join(cols, ", "), p.ident, strings.Join(ord, ", ")), args
 }
 
 type stream struct {
@@ -311,27 +339,27 @@ func copyKey(n int, raw [][]byte) []string {
 // differing keys.
 func compare(ctx context.Context, fromPool, toPool *pgxpool.Pool, p *tablePair, batch int,
 	emit func(onlyFrom, onlyTo, changed [][]string) error) error {
-	sql := streamSQL(p)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	open := func(pool *pgxpool.Pool) (*stream, func(), error) {
+	open := func(pool *pgxpool.Pool, t *catalog.Table) (*stream, func(), error) {
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		rows, err := conn.Query(ctx, sql)
+		sql, args := streamSQL(p, t)
+		rows, err := conn.Query(ctx, sql, args...)
 		if err != nil {
 			conn.Release()
 			return nil, nil, err
 		}
 		return &stream{rows: rows}, func() { rows.Close(); conn.Release() }, nil
 	}
-	a, closeA, err := open(fromPool)
+	a, closeA, err := open(fromPool, p.from)
 	if err != nil {
 		return err
 	}
 	defer closeA()
-	b, closeB, err := open(toPool)
+	b, closeB, err := open(toPool, p.to)
 	if err != nil {
 		return err
 	}
@@ -436,11 +464,16 @@ func copyRows(ctx context.Context, src *pgxpool.Pool, srcT *catalog.Table, dst p
 	}
 	cols := writeCols(p, dstT)
 	sel := make([]string, len(cols))
+	qargs := keyArrays(len(p.pk), keys)
 	for i, c := range cols {
-		sel[i] = pg.Ident(c) + "::text"
+		e, keyed := p.source(srcT, c, pg.Ident(c), len(p.pk)+1)
+		if keyed && len(qargs) == len(p.pk) {
+			qargs = append(qargs, p.maskKey)
+		}
+		sel[i] = "(" + e + ")::text"
 	}
 	q := fmt.Sprintf("SELECT %s FROM %s WHERE %s", strings.Join(sel, ", "), p.ident, keyFilter(p, srcT, 1))
-	rows, err := src.Query(ctx, q, keyArrays(len(p.pk), keys)...)
+	rows, err := src.Query(ctx, q, qargs...)
 	if err != nil {
 		return 0, err
 	}

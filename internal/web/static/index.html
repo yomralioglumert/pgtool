@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pgtool · diff & sync</title>
 <link rel="stylesheet" href="style.css">
+<style>
+#maskBox{margin-top:14px}#maskBox summary{cursor:pointer;color:var(--text);font-size:13px}#maskBox .pill{margin-left:6px}
+#mask{width:100%;resize:vertical;background:#0c0e12;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:9px 10px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}#mask:focus{outline:none;border-color:var(--acc)}
+.warn{color:var(--mod);font-size:13px;margin:8px 0 0;overflow-wrap:anywhere}#out .hint{overflow-wrap:anywhere}
+</style>
 </head>
 <body>
 <header><b>pgtool</b><nav><a href="/" class="on">Diff &amp; sync</a><a href="backup.html">Backups</a><a href="migrations.html">Migrations</a><a href="query.html">Query</a><a href="monitor.html">Monitor</a><a href="connections.html">Connections</a></nav></header>
@@ -31,6 +36,12 @@
     <label><input type="checkbox" id="trig"> Fire triggers while writing rows</label>
     <label><input type="checkbox" id="show"> Show connection strings</label>
   </div>
+  <details id="maskBox" class="ow">
+    <summary>Mask personal data <span class="pill" id="maskN" hidden></span></summary>
+    <p class="hint">Replaces values inside database A, so the real ones never leave it. One rule per line: <code>table.column=method</code>, with <code>*</code> as wildcard. Methods: email, phone, name, first_name, last_name, hash, last4, year, null, fixed:TEXT, keep.</p>
+    <textarea id="mask" rows="7" spellcheck="false" aria-label="Mask rules" placeholder="users.email=email&#10;*.phone=phone"></textarea>
+    <div class="actions" style="margin-top:8px"><button class="sm" id="suggest">Suggest rules</button><span class="hint" id="maskMsg" role="status"></span></div>
+  </details>
   <div class="actions">
     <button class="primary" id="compare">Compare</button>
     <button class="danger" id="sync" disabled>Sync…</button>
@@ -60,11 +71,35 @@ $('mode').addEventListener('click', e => {
   mode = b.dataset.v;
   [...$('mode').children].forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.ow').forEach(x => x.style.display = mode === 'one-way' ? '' : 'none');
-  $('sync').disabled = true;
+  $('sync').disabled = true; maskCount();
 });
-$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; pickFrom(); pickTo(); $('sync').disabled = true; });
+$('swap').addEventListener('click', () => { const a = $('from').value; $('from').value = $('to').value; $('to').value = a; pickFrom().then(loadMask); pickTo(); $('sync').disabled = true; });
 $('show').addEventListener('change', e => { $('from').type = $('to').type = e.target.checked ? 'text' : 'password'; });
 $('conflict').addEventListener('change', e => { $('newer').style.display = e.target.value === 'newer' ? '' : 'none'; });
+
+// Rules belong to a source. They are remembered for saved connections only: a
+// connection string may hold a password and is not written to disk.
+const maskKey = () => $('from').value.startsWith('@') ? 'pgtool.mask.' + $('from').value.trim() : '';
+const maskRules = () => mode === 'one-way' ? $('mask').value.split('\n').map(x => x.trim()).filter(x => x && x[0] !== '#') : [];
+function maskCount() { const n = maskRules().length; $('maskN').hidden = !n; $('maskN').textContent = `${n} rule${n === 1 ? '' : 's'}`; }
+let maskOf = null;
+function loadMask() {
+  const k = maskKey(); if (k === maskOf) return;
+  maskOf = k; $('mask').value = k && localStorage.getItem(k) || ''; $('maskMsg').textContent = ''; maskCount();
+}
+$('from').addEventListener('change', loadMask);
+$('mask').addEventListener('input', () => { if (maskKey()) localStorage.setItem(maskKey(), $('mask').value); $('sync').disabled = true; maskCount(); });
+$('suggest').addEventListener('click', async () => {
+  $('suggest').disabled = true; $('maskMsg').textContent = 'Reading the schema…';
+  try {
+    const { rules } = await call('/api/mask/suggest', { from: $('from').value.trim() });
+    const have = new Set($('mask').value.split('\n').map(x => x.split('=')[0].trim())), add = rules.filter(r => !have.has(r.split('=')[0].trim()));
+    if (add.length) { $('mask').value = [$('mask').value.trimEnd(), ...add].filter(Boolean).join('\n') + '\n'; $('mask').dispatchEvent(new Event('input')); }
+    $('maskMsg').textContent = add.length ? `${add.length} added, guessed by column name. Free text and JSON are not found: check them yourself.` : rules.length ? 'All suggestions are already here.' : 'No column looks like personal data by its name.';
+  } catch (e) { $('maskMsg').textContent = e.message; }
+  $('suggest').disabled = false;
+});
+pickFrom().then(loadMask);
 
 function options(apply) {
   store.forEach(k => sessionStorage.setItem('pgtool.'+k, $(k).value));
@@ -73,7 +108,7 @@ function options(apply) {
     conflict: $('conflict').value === 'newer' ? 'newer:' + ($('newer').value.trim() || 'updated_at') : $('conflict').value,
     schema: $('schema').checked, data: $('data').checked,
     drop: mode === 'one-way' && $('drop').checked, delete: mode === 'one-way' && $('delete').checked,
-    fire_triggers: $('trig').checked, include: list($('include').value), exclude: list($('exclude').value), apply };
+    fire_triggers: $('trig').checked, mask: maskRules(), include: list($('include').value), exclude: list($('exclude').value), apply };
 }
 
 async function run(apply) {
@@ -147,13 +182,16 @@ function render(r, err) {
     if (same) box.append(el('div', 'empty', `${same} table(s) identical`));
     if (r.data_note) box.append(el('div', 'empty', 'Note: ' + r.data_note));
     out.append(box);
+    const names = l => l.slice(0, 8).join(', ') + (l.length > 8 ? ` and ${l.length - 8} more` : '');
+    if (r.masked) out.append(el('p', 'hint', `${r.masked.length} columns masked: ${names(r.masked)}`));
+    if (r.unmasked) out.append(el('p', 'warn', `Copied unmasked, looks like personal data: ${names(r.unmasked)}`));
   }
 }
 
 $('compare').addEventListener('click', () => run(false));
 $('sync').addEventListener('click', () => {
   const dir = mode === 'two-way' ? 'both databases' : 'database B (target)';
-  $('confirmText').textContent = `This writes to ${dir}. Schema changes are committed first, then data in one transaction per database.`;
+  $('confirmText').textContent = `This writes to ${dir}. Schema changes are committed first, then data in one transaction per database.` + (last.unmasked ? ` ${last.unmasked.length} column${last.unmasked.length === 1 ? ' that looks' : 's that look'} like personal data will be copied unmasked.` : '');
   $('confirm').showModal();
 });
 $('no').addEventListener('click', () => $('confirm').close());

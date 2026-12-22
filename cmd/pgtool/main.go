@@ -29,6 +29,7 @@ const usage = `pgtool - fast PostgreSQL diff, sync & backup
 Usage:
   pgtool diff  --from URL --to URL [flags]   show schema and data differences
   pgtool sync  --from URL --to URL [flags]   make the databases match
+  pgtool mask  --from URL                    suggest rules to anonymize personal data in diff/sync
   pgtool query --conn @NAME "SQL"            run SQL, read only unless --write
   pgtool monitor --conn @NAME [--watch 2s]   activity, locks, slow queries, sizes and bloat
   pgtool migrate new|status|up|down|mark     versioned schema changes as SQL files
@@ -71,6 +72,8 @@ func main() {
 		err = cmdMonitor(ctx, os.Args[2:])
 	case "migrate":
 		err = cmdMigrate(ctx, os.Args[2:])
+	case "mask":
+		err = cmdMask(ctx, os.Args[2:])
 	case "conn":
 		err = cmdConn(ctx, os.Args[2:])
 	case "storage":
@@ -116,6 +119,9 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	fs.IntVar(&o.BatchSize, "batch", 2000, "rows per batch")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	sqlOnly := fs.Bool("sql", false, "print only the schema SQL script")
+	var masks maskFlag
+	fs.Var(&masks, "mask", "one-way: replace personal data, e.g. users.email=email (repeat; see pgtool mask -h)")
+	maskFile := fs.String("mask-file", "", "file with one mask rule per line")
 	quiet := fs.Bool("q", false, "no progress output")
 	var yes, dry *bool
 	if isSync {
@@ -129,6 +135,9 @@ func cmdDiffSync(ctx context.Context, args []string, isSync bool) (int, error) {
 	o.Mode = datasync.Mode(mode)
 	o.Schema, o.Data = !*dataOnly, !*schemaOnly
 	o.Include, o.Exclude = include, exclude
+	if err := loadMask(&o, *maskFile, masks); err != nil {
+		return 2, err
+	}
 	for _, s := range []*string{&o.From, &o.To} {
 		v, err := config.ResolveConn(*s)
 		if err != nil {
@@ -253,6 +262,16 @@ func output(r *engine.Report, asJSON, sqlOnly bool) {
 		}
 		if same > 0 {
 			fmt.Printf("  %s\n", dim(fmt.Sprintf("%d tables identical", same)))
+		}
+		if len(r.Masked) > 0 {
+			fmt.Printf("  %s %s\n", green(fmt.Sprintf("%d columns masked:", len(r.Masked))), dim(strings.Join(r.Masked, ", ")))
+		}
+		if n := len(r.Unmasked); n > 0 {
+			more := ""
+			if n > 5 {
+				more = fmt.Sprintf(" and %d more", n-5)
+			}
+			fmt.Printf("  %s\n", yellow("copied unmasked, looks like personal data: "+strings.Join(r.Unmasked[:min(n, 5)], ", ")+more))
 		}
 		if r.DataNote != "" {
 			fmt.Printf("  %s\n", dim("note: "+r.DataNote))
