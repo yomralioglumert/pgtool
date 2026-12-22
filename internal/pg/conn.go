@@ -55,7 +55,7 @@ func Explain(conn string, err error) error {
 	// PgBouncer and similar poolers refuse settings they do not know. pgtool
 	// needs those for the whole session, which a pooler cannot promise.
 	if strings.Contains(err.Error(), "unsupported startup parameter") {
-		return fmt.Errorf("this address is a connection pooler (PgBouncer), and pgtool needs a direct connection. Use the port and database name of the server itself, on DigitalOcean port 25060 and not the name of the pool\n%w", err)
+		return fmt.Errorf("this address is a connection pooler (PgBouncer), and pgtool needs a direct connection. Use the port and database name of the server itself, not those of the pool (on DigitalOcean usually port 25060)\n%w", err)
 	}
 	// Without a host the driver tries a local socket. An error from a server
 	// that answered is left alone.
