@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -40,9 +41,32 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("connect %s: %w", Redact(url), err)
+		return nil, Explain(url, fmt.Errorf("connect %s: %w", Redact(url), err))
 	}
 	return pool, nil
+}
+
+// Explain puts the likely reason in front of a failed connect where the
+// driver's own message does not show it.
+func Explain(conn string, err error) error {
+	if err == nil {
+		return nil
+	}
+	// PgBouncer and similar poolers refuse settings they do not know. pgtool
+	// needs those for the whole session, which a pooler cannot promise.
+	if strings.Contains(err.Error(), "unsupported startup parameter") {
+		return fmt.Errorf("this address is a connection pooler (PgBouncer), and pgtool needs a direct connection. Use the port and database name of the server itself, not those of the pool (on DigitalOcean usually port 25060)\n%w", err)
+	}
+	// Without a host the driver tries a local socket. An error from a server
+	// that answered is left alone.
+	if Code(err) != "" || os.Getenv("PGHOST") != "" || os.Getenv("PGSERVICE") != "" {
+		return err
+	}
+	ci, perr := ParseConninfo(conn)
+	if perr != nil || ci["host"] != "" || ci["service"] != "" {
+		return err
+	}
+	return fmt.Errorf("the connection has no host, so a local socket was tried. Write it as postgres://user:password@localhost:5432/database\n%w", err)
 }
 
 // Probe connects once and returns the server version, such as "16.4".
