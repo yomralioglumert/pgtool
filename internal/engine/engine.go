@@ -247,8 +247,11 @@ func loadBoth(ctx context.Context, a, b *pgxpool.Pool) (*catalog.Catalog, *catal
 		err error
 	}
 	ch := make(chan res, 1)
-	go func() { c, err := catalog.Load(ctx, b); ch <- res{c, err} }()
-	ca, err := catalog.Load(ctx, a)
+	load := func(p *pgxpool.Pool) (*catalog.Catalog, error) {
+		return pg.RetryRead(ctx, nil, func() (*catalog.Catalog, error) { return catalog.Load(ctx, p) })
+	}
+	go func() { c, err := load(b); ch <- res{c, err} }()
+	ca, err := load(a)
 	rb := <-ch
 	if err != nil {
 		return nil, nil, fmt.Errorf("source catalog: %w", err)
@@ -386,24 +389,40 @@ func runData(ctx context.Context, opt *Options, rep *Report, from, to *pgxpool.P
 	reports, err := datasync.Run(ctx, fs, ts, tables, dopt, log)
 	rep.Data = reports
 	if err != nil {
+		if opt.Apply && pg.Lost(err) {
+			return fmt.Errorf("the connection was lost. The data changes of this run were not saved, so it is safe to run it again: %w", err)
+		}
 		return err
 	}
 	if opt.Apply {
 		if err := ts.Tx.Commit(ctx); err != nil {
-			return fmt.Errorf("commit target: %w", err)
+			return fmt.Errorf("commit target: %w", unsure(err))
 		}
 		if fs.Tx != nil {
 			if err := fs.Tx.Commit(ctx); err != nil {
-				return fmt.Errorf("commit source (target already committed): %w", err)
+				return fmt.Errorf("commit source (target already committed): %w", unsure(err))
 			}
 		}
 	}
 	return nil
 }
 
+// unsure explains a commit whose answer got lost.
+func unsure(err error) error {
+	if !pg.Lost(err) {
+		return err
+	}
+	return fmt.Errorf("the connection was lost during the commit, so the changes may or may not be saved. Compare again to see: %w", err)
+}
+
 func beginWrite(ctx context.Context, pool *pgxpool.Pool, fireTriggers bool, side string, log func(string)) (pgx.Tx, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
+		return nil, err
+	}
+	// The target waits idle while a large table without differences is read.
+	if _, err := tx.Exec(ctx, "SET LOCAL idle_in_transaction_session_timeout = 0"); err != nil {
+		tx.Rollback(ctx)
 		return nil, err
 	}
 	if fireTriggers {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yomralioglumert/pgtool/internal/pg"
 )
 
 func str(s string) *string { return &s }
@@ -140,6 +142,14 @@ func TestRun(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if n := *must("SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%pgtool_cancel%' AND pid <> pg_backend_pid()", Options{}).Results[0].Rows[0][0]; n != "0" {
 		t.Error("the cancelled query still runs on the server")
+	}
+
+	ci, err := pg.ParseConninfo(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, ci.With("query_timeout", "1").String(), "SELECT pg_sleep(10)", Options{}); err == nil || !strings.Contains(err.Error(), "query timeout of this connection") {
+		t.Errorf("query timeout: %v", err)
 	}
 
 	var b strings.Builder

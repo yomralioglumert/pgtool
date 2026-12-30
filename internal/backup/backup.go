@@ -221,7 +221,11 @@ func dump(ctx context.Context, t toolset, ci pg.Conninfo, pass string, w io.Writ
 		}
 		out = enc
 	}
-	arg, env := ci.ForTool()
+	arg, env, done, err := ci.ForTool(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	cmd := t.cmd(ctx, "pg_dump", env, "--format=custom", "--no-password", "--dbname="+arg)
 	var errOut tail
 	cmd.Stdout, cmd.Stderr = out, &errOut

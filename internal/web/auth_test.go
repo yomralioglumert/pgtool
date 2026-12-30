@@ -14,6 +14,7 @@ import (
 
 	"github.com/yomralioglumert/pgtool/internal/auth"
 	"github.com/yomralioglumert/pgtool/internal/backup"
+	"github.com/yomralioglumert/pgtool/internal/config"
 )
 
 const pw = "correct horse"
@@ -187,6 +188,45 @@ func TestRoles(t *testing.T) {
 	editor.want(403, "POST", "/api/backup/run", `{"name":"x"}`)
 	s.acc.store.Remove("vic")
 	viewer.want(401, "GET", "/api/connections", "")
+}
+
+func TestConnectionForm(t *testing.T) {
+	s := start(t)
+	c, viewer := s.as("root", auth.Admin), s.as("vic", auth.Viewer)
+	ssh := `"params":{"host":"127.0.0.1","port":"1","ssh_host":"127.0.0.1","ssh_port":"1","ssh_user":"u","ssh_password":"INPARAMS"}`
+	c.want(200, "POST", "/api/connections/save", `{"name":"db",`+ssh+`,"password":"DBPASS","ssh_auth":"text","ssh_private_key":"KEYTEXT","ssh_password":"PHRASE"}`)
+	list := viewer.want(200, "GET", "/api/connections", "")
+	for _, secret := range []string{"DBPASS", "KEYTEXT", "PHRASE", "INPARAMS"} {
+		if strings.Contains(list, secret) {
+			t.Errorf("%s went to the browser: %s", secret, list)
+		}
+	}
+	saved := func() config.Connection {
+		t.Helper()
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Connections["db"]
+	}
+	c.want(200, "POST", "/api/connections/save", `{"name":"db",`+ssh+`,"ssh_auth":"text"}`)
+	if v := saved(); v.SSHKey != "KEYTEXT" || v.SSHPassword != "PHRASE" || v.Password != "DBPASS" {
+		t.Errorf("saving without typing lost a secret: %+v", v)
+	}
+	c.want(200, "POST", "/api/connections/save", `{"name":"db",`+ssh+`,"ssh_auth":"agent"}`)
+	if v := saved(); v.SSHKey+v.SSHPassword != "" {
+		t.Errorf("unused secrets stay: %+v", v)
+	}
+
+	// A test that fails is an answer with steps, and is in the audit log.
+	b := c.want(200, "POST", "/api/connections/test", `{"name":"","params":{"host":"127.0.0.1","port":"1"}}`)
+	if !strings.Contains(b, `"ok":false`) || !strings.Contains(b, "Nothing accepts connections at 127.0.0.1:1") {
+		t.Error(b)
+	}
+	if log := c.want(200, "GET", "/api/audit", ""); !strings.Contains(log, "Nothing accepts connections") {
+		t.Error("the failed test is not in the log")
+	}
+	viewer.want(403, "POST", "/api/connections/test", `{"name":"db"}`)
 }
 
 func TestCrossSite(t *testing.T) {
