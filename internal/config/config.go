@@ -34,6 +34,10 @@ type Config struct {
 type Connection struct {
 	Params   map[string]string `json:"params"`
 	Password string            `json:"password,omitempty"`
+
+	// For servers that are reached through SSH (ssh_host and others in Params).
+	SSHPassword string `json:"ssh_password,omitempty"` // or the passphrase of the key
+	SSHKey      string `json:"ssh_private_key,omitempty"`
 }
 
 // Storage is a place backups are written to.
@@ -194,6 +198,11 @@ func (c *Config) Validate() error {
 		if p.Params["host"] == "" {
 			return fmt.Errorf("connection %s: host is required", name)
 		}
+		if !p.usesEnv() {
+			if err := pg.Conninfo(p.Params).Check(); err != nil {
+				return fmt.Errorf("connection %s: %w", name, err)
+			}
+		}
 	}
 	for name, s := range c.Storages {
 		if !nameRe.MatchString(name) {
@@ -264,6 +273,16 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+// usesEnv: some settings are only known when the connection is used.
+func (c Connection) usesEnv() bool {
+	for _, v := range c.Params {
+		if envRe.MatchString(v) {
+			return true
+		}
+	}
+	return false
 }
 
 func (ch Channel) validate() error {

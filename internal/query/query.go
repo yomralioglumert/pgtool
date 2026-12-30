@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,15 +52,19 @@ func (e *Error) Error() string { return e.Message }
 const maxBytes = 32 << 20
 
 func connect(ctx context.Context, conn string, write bool, notice func(string)) (*pgconn.PgConn, error) {
-	ci, err := pg.ParseConninfo(conn)
+	pcfg, ci, err := pg.ParseConfig(conn)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := pgconn.ParseConfig(ci.String())
+	limit, err := ci.QueryTimeout()
 	if err != nil {
-		return nil, errors.New("invalid connection string")
+		return nil, err
 	}
+	cfg := &pcfg.Config
 	cfg.RuntimeParams["application_name"] = "pgtool"
+	if limit > 0 {
+		cfg.RuntimeParams["statement_timeout"] = strconv.FormatInt(limit.Milliseconds(), 10)
+	}
 	if !write {
 		// Unlike BEGIN READ ONLY this also covers scripts that contain their
 		// own COMMIT.
@@ -70,7 +75,7 @@ func connect(ctx context.Context, conn string, write bool, notice func(string)) 
 			notice(n.Severity + ": " + n.Message)
 		}
 	}
-	c, err := pgconn.ConnectConfig(ctx, cfg)
+	c, err := pg.Retry(ctx, func() (*pgconn.PgConn, error) { return pgconn.ConnectConfig(ctx, cfg) })
 	if err != nil {
 		return nil, pg.Explain(conn, fmt.Errorf("connect %s: %w", ci.Display(), err))
 	}
@@ -91,6 +96,9 @@ func wrap(ctx context.Context, err error) error {
 	}
 	if pe.Hint != "" {
 		e.Message += "\nHINT: " + pe.Hint
+	}
+	if pe.Code == "57014" && strings.Contains(pe.Message, "statement timeout") {
+		e.Message += "\nHINT: The query took longer than the query timeout of this connection (or the statement_timeout of the server) allows."
 	}
 	if pe.Code == "25006" {
 		e.Message += "\nHINT: Writes are switched off for this query. Allow them to run it."

@@ -122,7 +122,11 @@ func (j *Job) Restore(ctx context.Context, f File, o RestoreOptions, phase func(
 	if o.NoOwner {
 		args = append(args, "--no-owner", "--no-privileges")
 	}
-	arg, env := ci.ForTool()
+	arg, env, done, err := ci.ForTool(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	if t.major >= 17 && srv.major < 17 {
 		return restoreViaPsql(ctx, t, arg, env, append(args, file))
 	}

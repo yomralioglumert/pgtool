@@ -120,6 +120,45 @@ Parolalar sistemin anahtar zincirinde durur: macOS Keychain, Windows Credential 
 - Anahtar zinciri olmayan Linux sunucularında parolalar config dosyasında düz metin kalır ve pgtool bunu söyler. `PGTOOL_KEYCHAIN=off` aynı davranışı her sistemde seçer.
 - `config.json` başka bir bilgisayara kopyalanırsa parolalar gelmez, yeniden girmek gerekir.
 
+### Bağlanamıyorsan
+
+```bash
+pgtool conn test prod                       # veya bir bağlantı cümlesi
+```
+
+Ayarları, adresi, portu, SSL'i, girişi ve yetkileri sırayla dener; takıldığı adımı ve büyük olasılıkla ne yapman gerektiğini söyler. Aynı test **Connections** sayfasındaki "Test connection" düğmesindedir. Yalnızca sistem kataloglarını okur.
+
+pgtool doğrudan bağlantı ister; PgBouncer gibi bir havuzun adresi çalışmaz.
+
+### SSH tüneli
+
+Dışarıya kapalı bir veritabanına, ona erişebilen bir sunucu üzerinden bağlanır. Diff, sorgu, izleme, migration, yedek ve geri yükleme aynı profili kullanır.
+
+```bash
+pgtool conn add prod postgres://user@10.0.0.5:5432/app --ssh ubuntu@bastion.example.com --ssh-key ~/.ssh/id_ed25519
+pgtool conn test prod                       # sunucunun parmak izini gösterir ve onayını ister
+```
+
+- Host ve port, veritabanının **SSH sunucusundan görünen** adresidir. İkisi aynı makinedeyse `localhost` yaz.
+- `--ssh-key` verilmezse SSH agent ve `~/.ssh` altındaki anahtarlar denenir. Web arayüzünde anahtar yapıştırılabilir veya parola kullanılabilir; bunlar bağlantı parolasıyla aynı yerde saklanır.
+- Tanınmayan sunucuya bağlanılmaz. Parmak izi `known_hosts` içinde olmalı veya bir kez onaylanmalıdır; sonradan değişirse bağlantı reddedilir.
+- `pg_dump` ve `pg_restore` çalışırken `127.0.0.1` üzerinde geçici bir port açılır.
+- Tünelden yazmak, her batch sunucuyu beklediği için doğrudan bağlantıdan belirgin şekilde yavaş olabilir. Okuma ve karşılaştırma çok az etkilenir.
+
+### Zaman aşımı ve kopmalar
+
+| Ayar | Varsayılan | |
+|---|---|---|
+| `connect_timeout` | 10 saniye | Sunucunun yanıt vermesi için beklenen süre |
+| `query_timeout` | sınırsız | Sorgu editörü ve `pgtool query` için; karşılaştırma, yedek ve migration'ları etkilemez |
+
+İkisi de saniyedir. `conn add` komutunda `--connect-timeout` ve `--query-timeout`, bağlantı cümlesinde `?connect_timeout=5&query_timeout=30` olarak verilir.
+
+- Sunucu geçici olarak kabul etmiyorsa (başlıyor, bağlantı sınırı dolu, bağlantı kesildi) en çok 3 kez denenir. Yanlış parola ve zaman aşımı tekrar denenmez.
+- Karşılaştırma sırasında bağlantı koparsa yalnızca o tablo baştan okunur.
+- **Yazma hiçbir zaman kendiliğinden tekrarlanmaz.** Kopan bir sync'te o çalıştırmanın veri değişiklikleri geri alınır. Kopma tam commit sırasında olursa sonuç bilinemez, pgtool bunu söyler.
+- Ölü bağlantı yaklaşık 90 saniyede fark edilir. Aynı yoklamalar, uzun sorgularda güvenlik duvarının sessiz bağlantıyı kapatmasını da önler.
+
 ## Sorgu editörü
 
 Web arayüzündeki **Query** sayfasında SQL yazıp çalıştırırsın (⌘↵ veya Ctrl+↵; seçili metin varsa yalnızca o çalışır). Solda tablolar ve kolonlar, altta sonuçlar durur. Sonuçlar CSV veya JSON olarak indirilir.

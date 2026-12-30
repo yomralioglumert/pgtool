@@ -133,7 +133,7 @@ func Run(ctx context.Context, from, to *Side, tables []string, opt Options, log 
 		}
 	}
 	// One table: compare and, when applying, write. Returns keys to delete.
-	process := func(k string, r *TableReport) ([][]string, *tablePair, error) {
+	process := func(ctx context.Context, k string, r *TableReport) ([][]string, *tablePair, error) {
 		ft, tt := from.Cat.Tables[k], to.Cat.Tables[k]
 		if tt == nil {
 			r.Skipped = "table missing in target"
@@ -184,25 +184,46 @@ func Run(ctx context.Context, from, to *Side, tables []string, opt Options, log 
 		}
 	}
 	if !opt.Apply {
-		// Read-only: compare several tables at once.
+		// Read-only: compare several tables at once. A table whose connection
+		// breaks starts again; when that does not help, the server is gone and
+		// the other tables need not find out one by one.
+		outer := ctx
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
 		par := max(opt.Parallel, 1)
 		sem := make(chan struct{}, par)
 		errs := make([]error, len(reports))
 		var wg sync.WaitGroup
 		for i, r := range reports {
-			wg.Add(1)
 			sem <- struct{}{}
+			if ctx.Err() != nil {
+				break
+			}
+			wg.Add(1)
 			go func() {
 				defer func() { <-sem; wg.Done() }()
-				_, _, errs[i] = process(r.Table, r)
+				_, err := pg.RetryRead(ctx, func(err error) {
+					logf(fmt.Sprintf("%s: the connection was lost, comparing this table again (%v)", r.Table, err))
+				}, func() (struct{}, error) {
+					*r = TableReport{Table: r.Table}
+					_, _, err := process(ctx, r.Table, r)
+					return struct{}{}, err
+				})
+				if ctx.Err() != nil && outer.Err() == nil {
+					return // stopped by the failure of another table
+				}
+				errs[i] = err
+				if pg.Lost(err) {
+					cancel()
+				}
 			}()
 		}
 		wg.Wait()
-		return reports, errors.Join(errs...)
+		return reports, errors.Join(append(errs, outer.Err())...)
 	}
 	// Writing: one table at a time in FK order, inside the caller's tx.
 	for _, r := range reports {
-		del, p, err := process(r.Table, r)
+		del, p, err := process(ctx, r.Table, r)
 		if err != nil {
 			return reports, err
 		}

@@ -14,20 +14,42 @@ type connView struct {
 	Name        string            `json:"name"`
 	Params      map[string]string `json:"params"`
 	HasPassword bool              `json:"has_password"`
+	HasSSHKey   bool              `json:"has_ssh_key"`
+	HasSSHPass  bool              `json:"has_ssh_password"`
 }
 
 type connInput struct {
 	Name     string            `json:"name"`
 	Params   map[string]string `json:"params"`
-	Password string            `json:"password"` // empty: keep the saved one
+	Password string            `json:"password"` // empty: keep the saved one, like the next two
+	SSHPass  string            `json:"ssh_password"`
+	SSHKey   string            `json:"ssh_private_key"`
+	SSHAuth  string            `json:"ssh_auth"` // agent | password | file | text; decides which saved secrets go away
 }
 
-// merge returns the connection the form describes, with the saved password
-// when none was typed.
+// merge returns the connection the form describes, with the saved secrets
+// where none was typed.
 func (in connInput) merge(c *config.Config) config.Connection {
 	maps.DeleteFunc(in.Params, func(_, v string) bool { return v == "" })
-	delete(in.Params, "password")
-	return config.Connection{Params: in.Params, Password: cmp.Or(in.Password, c.Connections[in.Name].Password)}
+	for _, k := range pg.SecretKeys {
+		delete(in.Params, k)
+	}
+	old := c.Connections[in.Name]
+	out := config.Connection{Params: in.Params, Password: cmp.Or(in.Password, old.Password)}
+	if in.Params["ssh_host"] == "" {
+		return out
+	}
+	out.SSHPassword, out.SSHKey = cmp.Or(in.SSHPass, old.SSHPassword), cmp.Or(in.SSHKey, old.SSHKey)
+	switch in.SSHAuth {
+	case "agent":
+		out.SSHPassword, out.SSHKey = "", ""
+	case "password", "file":
+		out.SSHKey = ""
+	}
+	if in.SSHAuth != "file" && in.SSHAuth != "" {
+		delete(in.Params, "ssh_key")
+	}
+	return out
 }
 
 func connRoutes(mux *http.ServeMux, p *pools) {
@@ -39,7 +61,7 @@ func connRoutes(mux *http.ServeMux, p *pools) {
 		}
 		out := []connView{}
 		for n, v := range c.Connections {
-			out = append(out, connView{n, v.Params, v.Password != ""})
+			out = append(out, connView{n, v.Params, v.Password != "", v.SSHKey != "", v.SSHPassword != ""})
 		}
 		slices.SortFunc(out, func(a, b connView) int { return cmp.Compare(a.Name, b.Name) })
 		writeJSON(w, http.StatusOK, map[string]any{"connections": out, "plain_secrets": c.PlainSecrets(), "encrypted": config.Encrypted()})
@@ -77,12 +99,12 @@ func connRoutes(mux *http.ServeMux, p *pools) {
 			fail(w, err)
 			return
 		}
-		v, err := pg.Probe(r.Context(), ci.String())
-		if err != nil {
-			fail(w, err)
-			return
+		// A failed test is a normal answer: the steps say what is wrong.
+		d := pg.Diagnose(r.Context(), ci.String())
+		if rq := requestOf(r.Context()); rq != nil && !d.OK {
+			rq.event.Error = d.Failure().Error()
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"version": v})
+		writeJSON(w, http.StatusOK, d)
 	})
 
 	mux.HandleFunc("POST /api/connections/save", func(w http.ResponseWriter, r *http.Request) {

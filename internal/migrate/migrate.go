@@ -51,13 +51,9 @@ const (
 )
 
 func connect(ctx context.Context, conn string, log func(string)) (*pgx.Conn, error) {
-	ci, err := pg.ParseConninfo(conn)
+	cfg, ci, err := pg.ParseConfig(conn)
 	if err != nil {
 		return nil, err
-	}
-	cfg, err := pgx.ParseConfig(ci.String())
-	if err != nil {
-		return nil, errors.New("invalid connection string")
 	}
 	// Migrations are written for the normal search_path, so unlike pg.Connect
 	// this keeps the server's settings.
@@ -67,7 +63,7 @@ func connect(ctx context.Context, conn string, log func(string)) (*pgx.Conn, err
 			log(n.Severity + ": " + n.Message)
 		}
 	}
-	c, err := pgx.ConnectConfig(ctx, cfg)
+	c, err := pg.Retry(ctx, func() (*pgx.Conn, error) { return pgx.ConnectConfig(ctx, cfg) })
 	if err != nil {
 		return nil, pg.Explain(conn, fmt.Errorf("connect %s: %w", ci.Display(), err))
 	}

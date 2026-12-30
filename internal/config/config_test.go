@@ -195,3 +195,38 @@ func TestValidateHealth(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestSSHSecrets(t *testing.T) {
+	keyring.MockInit()
+	file := setup(t, "")
+	params := func() map[string]string {
+		return map[string]string{"host": "h", "ssh_host": "s", "ssh_user": "u", "ssh_password": "SSHPASS", "ssh_private_key": "KEYTEXT"}
+	}
+	update(t, func(c *Config) { c.Connections["a"] = Connection{Params: params(), Password: "DBPASS"} })
+	b, _ := os.ReadFile(file)
+	for _, s := range []string{"SSHPASS", "KEYTEXT", "DBPASS"} {
+		if strings.Contains(string(b), s) {
+			t.Errorf("%s is in the file:\n%s", s, b)
+		}
+	}
+	ci, err := load(t).Conn("@a/x")
+	if err != nil || ci["ssh_password"] != "SSHPASS" || ci["ssh_private_key"] != "KEYTEXT" || ci["password"] != "DBPASS" || ci["dbname"] != "x" {
+		t.Errorf("%v %v", ci, err)
+	}
+	for name, fn := range map[string]func(*Config){
+		"whole number": func(c *Config) {
+			c.Connections["b"] = Connection{Params: map[string]string{"host": "h", "query_timeout": "soon"}}
+		},
+		"ssh_user": func(c *Config) {
+			c.Connections["b"] = Connection{Params: map[string]string{"host": "h", "ssh_host": "s"}}
+		},
+		"use it as @name": func(c *Config) {
+			c.Storages["d"] = Storage{Type: "local", Path: "/x"}
+			c.Backups["b"] = Backup{URL: "host=h ssh_host=s ssh_user=u ssh_password=SSHPASS", Storage: "d"}
+		},
+	} {
+		if err := Update(func(c *Config) error { fn(c); return nil }); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("want %q, got %v", name, err)
+		}
+	}
+}

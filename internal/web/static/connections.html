@@ -10,6 +10,14 @@
 #list{overflow-x:auto}td:last-child{text-align:right;white-space:nowrap}
 .hp{display:grid;grid-template-columns:1fr 110px;gap:14px}.hp+.hint{margin-top:-8px}
 .res{margin:0 0 16px}
+fieldset,details{border:1px solid var(--line);border-radius:8px;padding:14px 14px 0;margin:0 0 16px;min-width:0}
+legend{font-weight:600;font-size:14px;padding:0 6px;margin-left:-6px}
+summary{font-weight:600;font-size:14px;cursor:pointer;margin-bottom:14px}
+#cSshKeyText{min-height:92px;font-family:var(--mono);font-size:12.5px;resize:vertical}
+.steps{list-style:none;margin:0 0 16px;padding:12px 14px 4px;background:var(--sunk);border-radius:8px}
+.steps li{margin-bottom:9px}.steps .op{margin:0;color:var(--text)}.steps .op>span{min-width:0}
+.steps b{font-weight:600}.steps .hint{margin:2px 0 0 18px;font-size:14px;overflow-wrap:anywhere}
+.steps button{margin:8px 0 4px 18px}
 </style>
 </head>
 <body>
@@ -36,8 +44,39 @@
   <div class="f"><label for="cSsl">SSL</label><select id="cSsl">
     <option value="">Default (use it when offered)</option><option value="disable">Off</option><option value="require">Required</option>
     <option value="verify-ca">Required, check certificate</option><option value="verify-full">Required, check certificate and host</option></select></div>
+  <div class="f"><label for="cVia">Connect</label><select id="cVia">
+    <option value="">Directly</option><option value="ssh">Through an SSH server (tunnel)</option></select></div>
+  <fieldset id="ssh" hidden><legend>SSH server</legend>
+    <div class="hint f" style="margin-top:0">Host and port above are then the database as the SSH server sees it. Use localhost when both are the same computer.</div>
+    <div class="hp f">
+      <div><label for="cSshHost">SSH host</label><input type="text" id="cSshHost" autocomplete="off"></div>
+      <div><label for="cSshPort">SSH port</label><input type="text" inputmode="numeric" id="cSshPort" placeholder="22"></div>
+    </div>
+    <div class="two f">
+      <div><label for="cSshUser">SSH user</label><input type="text" id="cSshUser" autocomplete="off"></div>
+      <div><label for="cSshAuth">Sign in with</label><select id="cSshAuth">
+        <option value="agent">SSH agent or ~/.ssh keys</option><option value="file">Key file</option><option value="text">Pasted key</option><option value="password">Password</option></select></div>
+    </div>
+    <div class="f" data-auth="file"><label for="cSshKey">Path of the private key, on the computer that runs pgtool</label><input type="text" id="cSshKey" placeholder="~/.ssh/id_ed25519" autocomplete="off"></div>
+    <div class="f" data-auth="text"><label for="cSshKeyText">Private key</label><textarea id="cSshKeyText" spellcheck="false" autocomplete="off"></textarea></div>
+    <div class="f" data-auth="file text password"><label for="cSshPass" id="sshPassLabel">SSH password</label><input type="password" id="cSshPass" autocomplete="new-password"></div>
+    <div class="f"><label for="cSshFp">Fingerprint of the server</label><input type="text" id="cSshFp" class="mono" placeholder="from known_hosts, or confirm it after a test" autocomplete="off"></div>
+  </fieldset>
+  <details id="more"><summary>Timeouts and certificates</summary>
+    <div class="two f">
+      <div><label for="cWait">Connect timeout, seconds</label><input type="text" inputmode="numeric" id="cWait" placeholder="10"></div>
+      <div><label for="cLimit">Query timeout, seconds</label><input type="text" inputmode="numeric" id="cLimit" placeholder="no limit"></div>
+    </div>
+    <div class="hint f">The query timeout is for the Query page. Comparisons, backups and migrations may take as long as they need.</div>
+    <div class="f"><label for="cCa">CA certificate file</label><input type="text" id="cCa" placeholder="/path/ca-certificate.crt" autocomplete="off"></div>
+    <div class="two f">
+      <div><label for="cCert">Client certificate file</label><input type="text" id="cCert" autocomplete="off"></div>
+      <div><label for="cCertKey">Client key file</label><input type="text" id="cCertKey" autocomplete="off"></div>
+    </div>
+  </details>
   <div class="hint f" id="extra" hidden></div>
   <div class="res op" id="res" role="status" hidden></div>
+  <ol class="steps" id="steps" aria-label="Test result" hidden></ol>
   <div class="err f" role="alert" hidden></div>
   <div class="actions"><button type="button" class="left" id="test">Test connection</button><button type="button" class="cancel">Cancel</button><button class="primary">Save connection</button></div>
 </form></dialog>
@@ -50,7 +89,10 @@
 
 <script>
 const fields = { cHost: 'host', cPort: 'port', cDb: 'dbname', cUser: 'user', cSsl: 'sslmode' };
-let list = [], extra = {};
+const sshFields = { cSshHost: 'ssh_host', cSshPort: 'ssh_port', cSshUser: 'ssh_user', cSshKey: 'ssh_key', cSshFp: 'ssh_host_key' };
+const moreFields = { cWait: 'connect_timeout', cLimit: 'query_timeout', cCa: 'sslrootcert', cCert: 'sslcert', cCertKey: 'sslkey' };
+const secrets = ['password', 'ssh_password', 'ssh_private_key'];
+let list = [], extra = {}, saved = {};
 
 async function refresh() {
   let r; try { r = await call('/api/connections'); showErr(); } catch (e) { showErr(e); return; }
@@ -66,30 +108,49 @@ async function refresh() {
       $('dTitle').textContent = `Remove connection ${c.name}?`;
       dialog('del', () => call('/api/connections/delete', { name: c.name }));
     }));
-    tr.append(el('td', 'name', c.name), el('td', 'mono', `${p.user || ''}@${p.host}${p.port ? ':' + p.port : ''}/${p.dbname || ''}`), td);
+    tr.append(el('td', 'name', c.name), el('td', 'mono', `${p.user || ''}@${p.host}${p.port ? ':' + p.port : ''}/${p.dbname || ''}${p.ssh_host ? ` via SSH ${p.ssh_host}` : ''}`), td);
     t.append(tr);
   });
   box.append(t);
 }
 
 function fill(params) {
-  extra = { ...params }; delete extra.password;
-  for (const [id, k] of Object.entries(fields)) { $(id).value = params[k] || ''; delete extra[k]; }
+  extra = { ...params }; secrets.forEach(k => delete extra[k]);
+  for (const [id, k] of Object.entries({ ...fields, ...sshFields, ...moreFields })) { $(id).value = params[k] || ''; delete extra[k]; }
   if ($('cSsl').selectedIndex < 0) { $('cSsl').value = ''; extra.sslmode = params.sslmode; }
+  $('cVia').value = params.ssh_host ? 'ssh' : '';
+  $('cSshAuth').value = params.ssh_key ? 'file' : params.ssh_private_key || saved.has_ssh_key ? 'text' : params.ssh_password || saved.has_ssh_password ? 'password' : 'agent';
+  $('cPass').value = params.password || ''; $('cSshPass').value = params.ssh_password || ''; $('cSshKeyText').value = params.ssh_private_key || '';
+  $('more').open = Object.values(moreFields).some(k => params[k]);
+  showSsh();
   const names = Object.keys(extra);
   $('extra').hidden = !names.length; $('extra').textContent = 'Also kept: ' + names.map(k => `${k}=${extra[k]}`).join(', ');
 }
+function showSsh() {
+  const how = $('cSshAuth').value;
+  $('ssh').hidden = !$('cVia').value;
+  document.querySelectorAll('[data-auth]').forEach(x => { x.hidden = !x.dataset.auth.split(' ').includes(how); });
+  $('sshPassLabel').textContent = how === 'password' ? 'SSH password' : 'Passphrase of the key, if it has one';
+}
+$('cVia').onchange = $('cSshAuth').onchange = showSsh;
 function input() {
-  const params = { ...extra };
-  for (const [id, k] of Object.entries(fields)) { const v = $(id).value.trim(); if (v) params[k] = v; }
-  return { name: $('cName').value.trim(), params, password: $('cPass').value };
+  const params = { ...extra }, ssh = !!$('cVia').value, how = $('cSshAuth').value;
+  for (const [id, k] of Object.entries({ ...fields, ...(ssh ? sshFields : {}), ...moreFields })) { const v = $(id).value.trim(); if (v) params[k] = v; }
+  const v = { name: $('cName').value.trim(), params, password: $('cPass').value };
+  if (!ssh) return v;
+  if (!params.ssh_host) throw new Error('Enter the host of the SSH server, or choose to connect directly.');
+  if (how === 'file' && !params.ssh_key) throw new Error('Enter the path of the SSH key.');
+  if (how === 'text' && !$('cSshKeyText').value.trim() && !saved.has_ssh_key) throw new Error('Paste the private key for the SSH server.');
+  return { ...v, ssh_auth: how, ssh_password: how === 'agent' ? '' : $('cSshPass').value, ssh_private_key: how === 'text' && $('cSshKeyText').value.trim() ? $('cSshKeyText').value.trim() + '\n' : '' };
 }
 function edit(c) {
   $('cName').value = c ? c.name : ''; $('cName').readOnly = !!c;
+  saved = c || {};
   fill(c ? c.params : {});
-  $('cPass').value = ''; $('cPass').placeholder = c && c.has_password ? 'unchanged' : '';
-  $('res').hidden = true;
-  dialog('dlg', () => {
+  $('cPass').placeholder = saved.has_password ? 'unchanged' : ''; $('cSshPass').placeholder = saved.has_ssh_password ? 'unchanged' : '';
+  $('cSshKeyText').placeholder = saved.has_ssh_key ? 'unchanged' : '-----BEGIN OPENSSH PRIVATE KEY-----';
+  $('res').hidden = $('steps').hidden = true;
+  dialog('dlg', async () => {
     const v = input();
     if (!c && list.some(x => x.name === v.name)) throw new Error('A connection with this name already exists');
     return call('/api/connections/save', v);
@@ -100,15 +161,32 @@ $('cHost').addEventListener('paste', async e => {
   const url = e.clipboardData.getData('text').trim();
   if (!/^postgres(ql)?:\/\//.test(url)) return;
   e.preventDefault();
-  try { const p = await call('/api/connections/parse', { url }); fill(p); if (p.password) $('cPass').value = p.password; $('res').hidden = true; }
+  try { const p = await call('/api/connections/parse', { url }); fill(p); $('res').hidden = $('steps').hidden = true; }
   catch (x) { result('bad', x.message); }
 });
 function result(cls, text) { $('res').hidden = false; $('res').className = 'res op ' + cls; $('res').textContent = text; }
 $('test').onclick = async () => {
-  $('test').disabled = true; result('', 'Connecting…');
-  try { result('ok', 'Connected to PostgreSQL ' + (await call('/api/connections/test', input())).version); } catch (x) { result('bad', x.message); }
+  $('test').disabled = true; $('steps').hidden = true; result('', 'Testing address, port, SSL, sign in and permissions…');
+  try { steps(await call('/api/connections/test', input())); } catch (x) { result('bad', x.message); }
   $('test').disabled = false;
 };
+function steps(d) {
+  const box = $('steps'); box.replaceChildren();
+  d.steps.forEach(s => {
+    const li = el('li'), line = el('div', 'op ' + s.state), text = el('span');
+    text.append(el('b', null, s.name), ' ', s.detail); line.append(text); li.append(line);
+    if (s.hint) li.append(el('div', 'hint', s.hint));
+    box.append(li);
+  });
+  if (d.ssh_host_key) {
+    const b = btn('This is my server, trust its key', '', () => { $('cSshFp').value = d.ssh_host_key; $('test').click(); });
+    b.type = 'button'; // the default would save the form
+    box.lastChild.append(b);
+  }
+  box.hidden = false;
+  if (d.ok) result('ok', 'Connected to PostgreSQL ' + d.version); else result('bad', d.ssh_host_key ? 'Confirm the SSH server to go on' : 'Stopped at: ' + d.steps.at(-1).name);
+  box.scrollIntoView({ block: 'nearest' });
+}
 refresh();
 </script>
 </body>

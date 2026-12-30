@@ -18,13 +18,7 @@ var pgxOnly = []string{"statement_cache_capacity", "description_cache_capacity",
 
 // ParseConninfo reads a postgres:// URL or a keyword=value string.
 func ParseConninfo(s string) (Conninfo, error) {
-	var c Conninfo
-	var err error
-	if strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://") {
-		c, err = parseURI(s)
-	} else {
-		c, err = parseKeywords(s)
-	}
+	c, err := parse(s)
 	if err != nil {
 		return nil, err
 	}
@@ -37,6 +31,14 @@ func ParseConninfo(s string) (Conninfo, error) {
 		delete(c, k)
 	}
 	return c, nil
+}
+
+// parse is ParseConninfo that keeps the driver's own settings.
+func parse(s string) (Conninfo, error) {
+	if strings.HasPrefix(s, "postgres://") || strings.HasPrefix(s, "postgresql://") {
+		return parseURI(s)
+	}
+	return parseKeywords(s)
 }
 
 func parseURI(s string) (Conninfo, error) {
@@ -156,19 +158,6 @@ func (c Conninfo) With(k, v string) Conninfo {
 		}
 	}
 	return n
-}
-
-// ForTool splits c into a printable argument and the environment with secrets.
-func (c Conninfo) ForTool() (arg string, env []string) {
-	pub := Conninfo{}
-	for k, v := range c {
-		if k == "password" {
-			env = append(env, "PGPASSWORD="+v)
-			continue
-		}
-		pub[k] = v
-	}
-	return pub.String(), env
 }
 
 // Display shows where c points, without the password.

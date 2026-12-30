@@ -43,6 +43,8 @@ func idName(id string) string { return id[:max(0, strings.LastIndexByte(id, '#')
 func (c *Config) eachSecret(fn func(name string, s *string)) {
 	for n, v := range c.Connections {
 		fn("connection "+n, &v.Password)
+		fn("connection "+n+" SSH password", &v.SSHPassword)
+		fn("connection "+n+" SSH key", &v.SSHKey)
 		c.Connections[n] = v
 	}
 	for n, v := range c.Storages {
@@ -90,6 +92,15 @@ func (c *Config) PlainSecrets() (n int) {
 // Otherwise it moves them to the keychain and returns the new references. Every value gets a fresh entry, so a config that could not be
 // saved never leaves the old file pointing at a changed secret.
 func (c *Config) storeSecrets() (added []string, err error) {
+	for n, p := range c.Connections {
+		for k, to := range map[string]*string{"password": &p.Password, "ssh_password": &p.SSHPassword, "ssh_private_key": &p.SSHKey} {
+			if v := p.Params[k]; v != "" {
+				*to = v
+			}
+			delete(p.Params, k)
+		}
+		c.Connections[n] = p
+	}
 	for n, b := range c.Backups {
 		if _, _, ok := profileRef(b.URL); ok || envRe.MatchString(b.URL) {
 			continue
@@ -97,6 +108,9 @@ func (c *Config) storeSecrets() (added []string, err error) {
 		ci, err := pg.ParseConninfo(b.URL)
 		if err != nil {
 			return nil, fmt.Errorf("backup %s: %w", n, err)
+		}
+		if ci["ssh_password"]+ci["ssh_private_key"] != "" {
+			return nil, fmt.Errorf("backup %s: save the connection first and use it as @name, so that the SSH password is stored safely", n)
 		}
 		if pw := ci["password"]; pw != "" {
 			delete(ci, "password")
@@ -142,6 +156,9 @@ func (c *Config) storeSecrets() (added []string, err error) {
 		// callers tell the user through PlainSecrets.
 		return nil, nil
 	}
+	if errors.Is(err, keyring.ErrSetDataTooBig) {
+		return added, errors.New("the SSH key is too long for the system keychain. Give the path of the key file instead of its text")
+	}
 	return added, fmt.Errorf("save to the keychain (PGTOOL_KEYCHAIN=off keeps passwords in the config file instead): %w", err)
 }
 
@@ -160,41 +177,48 @@ func profileRef(s string) (name, db string, ok bool) {
 }
 
 // params resolves a connection string or @profile without touching secrets
-// that a profile keeps in the keychain; pw is the still unresolved password.
-func (c *Config) params(s string) (ci pg.Conninfo, pw string, err error) {
+// that a profile keeps in the keychain; those are still unresolved in saved.
+func (c *Config) params(s string) (ci pg.Conninfo, saved Connection, err error) {
 	name, db, ok := profileRef(s)
 	if !ok {
 		if s, err = Expand(s); err != nil {
-			return nil, "", err
+			return nil, saved, err
 		}
 		ci, err = pg.ParseConninfo(s)
-		return ci, "", err
+		return ci, saved, err
 	}
 	p, ok := c.Connections[name]
 	if !ok {
-		return nil, "", fmt.Errorf("unknown connection %q", name)
+		return nil, saved, fmt.Errorf("unknown connection %q", name)
 	}
 	ci = pg.Conninfo{}
 	for k, v := range p.Params {
 		if ci[k], err = Expand(v); err != nil {
-			return nil, "", err
+			return nil, saved, err
 		}
 	}
 	if db != "" {
 		ci["dbname"] = db
 	}
-	return ci, p.Password, nil
+	return ci, p, nil
 }
 
 // Conn resolves a connection string, "@profile" or "@profile/database" to
 // everything needed to connect.
 func (c *Config) Conn(s string) (pg.Conninfo, error) {
-	ci, pw, err := c.params(s)
-	if err != nil || pw == "" {
+	ci, saved, err := c.params(s)
+	if err != nil {
 		return ci, err
 	}
-	ci["password"], err = Secret(pw)
-	return ci, err
+	for k, v := range map[string]string{"password": saved.Password, "ssh_password": saved.SSHPassword, "ssh_private_key": saved.SSHKey} {
+		if v == "" {
+			continue
+		}
+		if ci[k], err = Secret(v); err != nil {
+			return ci, err
+		}
+	}
+	return ci, nil
 }
 
 // BackupConn is Conn for a backup job, whose password is kept separately.
